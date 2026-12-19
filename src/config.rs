@@ -12,7 +12,14 @@ pub struct Config {
     pub llm: LlmConfig,
     pub wr: WrConfig,
     pub sync: SyncConfig,
+    pub profile: ProfileConfig,
     pub web: WebConfig,
+}
+
+#[derive(Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ProfileConfig {
+    pub path: Option<PathBuf>,
 }
 
 #[derive(Debug, Default, Deserialize, PartialEq, Eq)]

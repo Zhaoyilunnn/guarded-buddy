@@ -13,6 +13,9 @@ use walkdir::WalkDir;
 
 #[derive(clap::Args, Debug)]
 pub struct Init {
+    /// Shared parent of home/ and history/ (or buddy-home/ and buddy-history/)
+    #[arg(long, conflicts_with = "from")]
+    path: Option<PathBuf>,
     /// Trusted Git URL or local repository. Defaults to BUDDY_REPO or gh's <login>/buddy-home
     #[arg(long, conflicts_with_all=["new","check"])]
     from: Option<String>,
@@ -70,8 +73,77 @@ pub(crate) struct Entry {
     source: String,
 }
 type Lock = BTreeMap<String, Entry>;
-pub(crate) fn root(h: &Path) -> PathBuf {
-    h.join(".agents/buddy")
+pub(crate) fn root(h: &Path) -> Result<PathBuf> {
+    use crate::config::Config;
+    let c = Config::load(&Config::default_path(h))?;
+    Ok(c.profile.path.unwrap_or_else(|| h.join(".agents/buddy")))
+}
+
+/// Append only missing sections. Never rewrite unrelated settings or redirect
+/// an existing archive to a different folder.
+fn shared(h: &Path, base: &Path, a: &Init) -> Result<(PathBuf, Option<String>)> {
+    use crate::config::Config;
+    let config = Config::default_path(h);
+    let c = Config::load(&config)?;
+    let base = std::path::absolute(base)?;
+    let siblings = base.join("buddy-home").exists() || base.join("buddy-history").exists();
+    ensure!(
+        !siblings
+            || (!base.join("home").join("buddy.toml").exists()
+                && !base.join("history").join("devices").exists()),
+        "ambiguous shared layouts"
+    );
+    let profile = base.join(if siblings { "buddy-home" } else { "home" });
+    let history = base.join(if siblings { "buddy-history" } else { "history" });
+    ensure!(
+        profile.exists() || a.new,
+        "shared profile missing: wait for sync or use --new"
+    );
+    let mut extra = String::new();
+    let quote = |path: &Path| -> Result<String> {
+        Ok(toml::Value::String(path.to_str().context("non-UTF8 path")?.into()).to_string())
+    };
+    if let Some(p) = c.profile.path {
+        ensure!(
+            p == profile,
+            "different profile configured; check profile.path"
+        );
+    } else {
+        let old = h.join(".agents/buddy");
+        ensure!(
+            !old.exists() || (profile.exists() && old.canonicalize()? == profile.canonicalize()?),
+            "existing local profile: migrate it first (see docs/agent-home.md)"
+        );
+        extra.push_str(&format!("\n[profile]\npath = {}\n", quote(&profile)?));
+    }
+    if let Some(p) = c.sync.path {
+        ensure!(
+            p == history,
+            "different archive configured; check sync.path"
+        );
+    } else {
+        ensure!(c.sync.device.is_none(), "incomplete sync configuration");
+        extra.push_str(&format!(
+            "\n[sync]\npath = {}\ndevice = \"device-{:016x}\"\n",
+            quote(&history)?,
+            rand::random::<u64>()
+        ));
+    }
+    if extra.is_empty() || a.check {
+        return Ok((profile, None));
+    }
+    ensure!(!config.is_symlink(), "edit linked config.toml manually");
+    let mut text = if config.exists() {
+        fs::read_to_string(config)?
+    } else {
+        String::new()
+    };
+    text.push_str(&extra);
+    ensure!(
+        toml::from_str::<Config>(&text).is_ok(),
+        "cannot append profile settings; check existing sections"
+    );
+    Ok((profile, Some(text)))
 }
 pub(crate) fn valid(s: &str) -> bool {
     !s.is_empty()
@@ -213,8 +285,25 @@ fn snapshot(src: &Path, dest: Option<&Path>) -> Result<String> {
     }
     Ok(format!("{:x}", hash.finalize()))
 }
+/// Serialize local publishers. A sync service can still produce a remote
+/// conflict, so retain each previous lockfile by content.
+struct LockWriter(PathBuf);
+impl LockWriter {
+    fn acquire(p: &Path) -> Result<Self> {
+        let d = p.join(".buddy-writing");
+        fs::create_dir(&d)
+            .context("profile write in progress; check .buddy-writing before retrying")?;
+        Ok(Self(d))
+    }
+}
+impl Drop for LockWriter {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir(&self.0);
+    }
+}
 pub(crate) fn put(p: &Path, name: &str, dir: &Path, source: &str, expected: &str) -> Result<()> {
     ensure!(valid(name), "invalid skill name");
+    let previous = fs::read(p.join("buddy.lock"))?;
     let mut l = lock(p)?;
     let store = p.join("store");
     fs::create_dir_all(&store)?;
@@ -239,10 +328,23 @@ pub(crate) fn put(p: &Path, name: &str, dir: &Path, source: &str, expected: &str
             source: source.into(),
         },
     );
-    atomic(
-        &p.join("buddy.lock"),
-        toml::to_string_pretty(&l)?.as_bytes(),
-    )
+    let path = p.join("buddy.lock");
+    let _guard = LockWriter::acquire(p)?;
+    ensure!(
+        fs::read(&path)? == previous,
+        "buddy.lock changed during capture; retry"
+    );
+    let backup = p
+        .join("lock-history")
+        .join(format!("{:x}.toml", Sha256::digest(&previous)));
+    if !backup.exists() {
+        atomic(&backup, &previous)?
+    }
+    ensure!(
+        fs::read(&path)? == previous,
+        "buddy.lock changed during capture; retry"
+    );
+    atomic(&path, toml::to_string_pretty(&l)?.as_bytes())
 }
 pub(crate) fn learned(p: &Path, name: &str, text: &str) -> Result<()> {
     ensure!(!lock(p)?.contains_key(name), "name already in use");
@@ -307,7 +409,7 @@ fn candidates(base: &Path) -> Result<Vec<(PathBuf, String)>> {
     Ok(dirs)
 }
 pub fn capture(h: &Path, a: Capture) -> Result<()> {
-    let p = root(h);
+    let p = root(h)?;
     let l = if p.join("buddy.lock").exists() {
         lock(&p)?
     } else {
@@ -448,7 +550,7 @@ fn clone_repo(url: &str, d: &Path) -> Result<()> {
     git(&["clone", "--depth", "1", "--no-local", "--", url], d)
 }
 pub fn update(h: &Path, a: Update) -> Result<()> {
-    let p = root(h);
+    let p = root(h)?;
     let l = lock(&p)?;
     let old = l.get(&a.name).context("unknown skill")?;
     let url = match a.from {
@@ -520,13 +622,12 @@ fn bootstrap(p: &Path, a: &Init) -> Result<()> {
     let tmp = tempfile::tempdir_in(parent)?;
     let dir = tmp.path().join("profile");
     if a.new {
-        git(&["init", "-q"], &dir)?;
+        fs::create_dir(&dir)?;
         let s = Settings {
             agents: AGENTS.iter().map(|s| s.to_string()).collect(),
         };
         fs::write(dir.join("buddy.toml"), toml::to_string_pretty(&s)?)?;
         fs::write(dir.join("buddy.lock"), "")?;
-        fs::write(dir.join(".gitattributes"), "store/** -text\n")?;
     } else {
         if let Some(s) = a.from.clone().or_else(|| std::env::var("BUDDY_REPO").ok()) {
             clone_repo(&s, &dir)?;
@@ -572,7 +673,13 @@ fn connect(src: &Path, dst: &Path, p: &Path, check: bool, copy: bool) -> Result<
         if src.is_file() && dst.is_file() && fs::read(dst)? == fs::read(src)? {
             return Ok(());
         }
-        let owned = dst.is_symlink() && fs::read_link(dst)?.parent() == Some(&p.join("store"));
+        let owned = dst.is_symlink()
+            && fs::read_link(dst)?.parent().is_some_and(|parent| {
+                parent == p.join("store")
+                    || parent
+                        .canonicalize()
+                        .is_ok_and(|real| real == p.join("store"))
+            });
         ensure!(
             owned && !copy && !check,
             "conflict or stale entry: {}",
@@ -607,9 +714,28 @@ fn connect(src: &Path, dst: &Path, p: &Path, check: bool, copy: bool) -> Result<
     Ok(())
 }
 pub fn init(h: &Path, a: Init) -> Result<()> {
-    let p = root(h);
+    let (p, change) = match &a.path {
+        Some(base) => shared(h, base, &a)?,
+        None => {
+            let p = root(h)?;
+            if crate::config::Config::load(&crate::config::Config::default_path(h))?
+                .profile
+                .path
+                .is_some()
+            {
+                ensure!(
+                    p.is_dir(),
+                    "shared profile unavailable: check sync or mount"
+                );
+            }
+            (p, None)
+        }
+    };
     bootstrap(&p, &a)?;
     let (s, l) = validate(&p)?;
+    if let Some(text) = change {
+        atomic(&crate::config::Config::default_path(h), text.as_bytes())?;
+    }
     let target = a.target.as_deref().unwrap_or(h);
     let mut dirs = BTreeSet::new();
     let mut rules = BTreeSet::new();
@@ -743,7 +869,7 @@ fn gstack(h: &Path, p: &Path, setup: bool) -> Result<()> {
 }
 
 pub fn health(h: &Path) -> Result<usize> {
-    let p = root(h);
+    let p = root(h)?;
     let (_, l) = validate(&p)?;
     Ok(l.len())
 }

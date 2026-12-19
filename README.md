@@ -10,7 +10,7 @@ profile  →  buddy init   →  local agents
 
 ```sh
 cargo install --path .
-buddy init         # restore a trusted private buddy-home repo via gh
+buddy init --path "$HOME/Cloud/buddy"  # add --new on the first machine
 buddy doctor       # read-only checks
 buddy wr sources   # inspect inputs
 buddy wr run       # collect the last 7 days, then summarize in the background

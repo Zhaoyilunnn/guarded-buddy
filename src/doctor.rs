@@ -146,7 +146,7 @@ pub fn check(home: &Path) -> Report {
         "Config",
         path.display().to_string(),
     );
-    if crate::home::root(home).exists() {
+    if config.profile.path.is_some() || home.join(".agents/buddy").exists() {
         match crate::home::health(home) {
             Ok(n) => report.add(
                 Status::Pass,

@@ -43,6 +43,7 @@ fn restore_private_git_profile_and_verify() {
             .contains("org/project")
     );
     for args in [
+        vec!["init", "-q"],
         vec!["add", "."],
         vec![
             "-c",
@@ -233,4 +234,82 @@ fn machine_paths_are_not_pinned_and_skill_filter_is_scoped() {
         .args(["capture", "--skill", "demo", "--write"])
         .assert()
         .success();
+}
+
+#[test]
+fn shared_profile_round_trip_without_git() {
+    let t = tempdir().unwrap();
+    let a = t.path().join("a");
+    let b = t.path().join("b");
+    let parent = t.path().join("Cloud Folder");
+    write(
+        &a,
+        ".config/buddy/config.toml",
+        "# preserve this\n[wr]\ndays = 5\n",
+    );
+    buddy(&a)
+        .env("PATH", "")
+        .args(["init", "--new", "--path"])
+        .arg(&parent)
+        .assert()
+        .success();
+    let profile = parent.join("home");
+    assert!(!profile.join(".git").exists());
+    write(&a, ".agents/skills/demo/SKILL.md", "sample");
+    buddy(&a).args(["capture", "--write"]).assert().success();
+    assert!(
+        profile
+            .join("lock-history")
+            .read_dir()
+            .unwrap()
+            .next()
+            .is_some()
+    );
+    buddy(&b)
+        .env("PATH", "")
+        .args(["init", "--path"])
+        .arg(&parent)
+        .assert()
+        .success();
+    assert_eq!(
+        fs::read_to_string(b.join(".claude/skills/demo/SKILL.md")).unwrap(),
+        "sample"
+    );
+    buddy(&b).args(["init", "--check"]).assert().success();
+    buddy(&b)
+        .args(["recall", "sample"])
+        .assert()
+        .success()
+        .stdout(contains("demo: sample"));
+    let cfg = |h: &Path| buddy::config::Config::load(&h.join(".config/buddy/config.toml")).unwrap();
+    assert_eq!(cfg(&a).wr.days, Some(5));
+    assert_eq!(cfg(&b).sync.path, Some(parent.join("history")));
+    assert_ne!(cfg(&a).sync.device, cfg(&b).sync.device);
+    fs::rename(&profile, parent.join("unmounted")).unwrap();
+    buddy(&b).arg("init").assert().failure();
+    assert!(!profile.exists());
+}
+#[test]
+fn sibling_layout_preserves_existing_sync_settings() {
+    let t = tempdir().unwrap();
+    let h = t.path();
+    let archive = h.join("buddy-history");
+    fs::create_dir(&archive).unwrap();
+    write(
+        h,
+        ".config/buddy/config.toml",
+        &format!(
+            "[sync]\npath = '{}/'\ndevice = 'laptop'\n",
+            archive.display()
+        ),
+    );
+    buddy(h)
+        .args(["init", "--new", "--path"])
+        .arg(h)
+        .assert()
+        .success();
+    buddy(h).args(["init", "--path"]).arg(h).assert().success();
+    assert!(h.join("buddy-home/buddy.lock").exists());
+    let cfg = buddy::config::Config::load(&h.join(".config/buddy/config.toml")).unwrap();
+    assert_eq!(cfg.sync.device.as_deref(), Some("laptop"));
 }

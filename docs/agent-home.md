@@ -1,14 +1,48 @@
 # Agent home
 
-A private Git repository at `~/.agents/buddy` holds reviewed skill snapshots
-and optional instructions. Keep it separate from the application and raw archive.
+A private folder holds reviewed skill snapshots and optional instructions.
+Your file sync provider replicates it. Git is optional. Keep it separate from the application and raw archive.
 Only restore repositories you trust. Skills can include programs and instructions
 that agents may execute.
+
+## Shared storage
+
+Pass a trusted sync folder to `buddy init --path DIR`. Both supported layouts
+keep the conversation archive separate from the agent profile.
+
+```text
+DIR/
+├── history/    devices/ and chatgpt/
+└── home/       buddy.toml, buddy.lock, store/, optional AGENTS.md
+```
+
+When DIR already contains `buddy-history/` or `buddy-home/`, buddy uses those
+two sibling names instead. Pass their parent. Never put an agent profile in
+the archive. Buddy records the resolved folders as `sync.path` and
+`profile.path` in this machine's config. Existing settings must match.
+With no sync settings, buddy generates a stable device ID on first setup.
+`buddy sync` populates the archive. Wait for the provider to finish downloading
+files before opening a profile on another device. Run `buddy init` after
+changes to refresh links. Clients need access to the mounted folders.
+
+To migrate a local profile, close clients, copy the contents of
+`~/.agents/buddy` excluding Git metadata into the shared profile, and verify
+the copy. On Unix, move the old directory to a local backup and replace it
+with a symlink to the shared profile to keep existing links working.
+Run `buddy init --path DIR` followed by `buddy init --check`.
+
+Use one writer at a time and wait for sync between machines. Each pin saves
+the previous lock under `lock-history/<sha256>.toml`. To roll back, preserve
+the current lock, copy the desired version over `buddy.lock`, and run
+`buddy init`. Review installed entries that no longer have pins. A local
+writer guard and change checks cannot serialize offline machines. Resolve
+provider conflict copies manually. Only remove a stale `.buddy-writing`
+directory after confirming that all writers have stopped.
 
 ## First machine
 
 ```sh
-buddy init --new
+buddy init --new --path "$HOME/Cloud/buddy"
 buddy import
 buddy import --from ~/dotfiles --from /mnt/c/Users/example
 buddy import --write
@@ -19,7 +53,7 @@ buddy init
 ```
 
 Choose the roots you need. Repeat the preview with the same options and
-`--write` to persist it. `--new` creates an empty Git repository without
+`--write` to persist it. `--new` creates an empty profile without
 network access. `import` and `capture` share the same scanner. Use either
 after third-party installs, local edits or upgrades. Both default to preview.
 `--skill NAME` limits the skill scan. Instructions are imported only when
@@ -50,8 +84,15 @@ individual skill. `--only` excludes the default home. A directory with
   checkout and pin the result. Old objects stay available. If a snapshot was
   edited in place, preserve the edits separately before restoring it from Git.
 
+### Optional Git workflow
+
+Use `buddy init --new` without a path on an unconfigured machine for a local
+profile at `~/.agents/buddy`. To version that profile separately, run
+
 ```sh
 cd ~/.agents/buddy
+git init
+echo 'store/** -text' > .gitattributes
 git status --ignored
 git add buddy.toml buddy.lock .gitattributes
 git add -f store
@@ -79,23 +120,23 @@ remain readable. To migrate one, edit a separate copy, pin it with
 
 ## New machine
 
-Install Rust, Git and the desired agent clients. Authenticate GitHub CLI
-for the default lookup, or use an explicit Git URL with working Git credentials.
+Install the desired clients and wait for file sync. Choose the local path on this device.
 
 ```sh
 git clone https://github.com/Zhaoyilunnn/guarded-buddy
 cd guarded-buddy
 cargo install --path .
-buddy init
+buddy init --path "$HOME/Cloud/buddy"
 buddy init --check
 ```
 
-The first clone uses `--from URL_OR_LOCAL_GIT_REPO`, then `BUDDY_REPO`,
+With a configured profile, subsequent runs only need `buddy init`.
+For optional Git restore on an unconfigured machine, omit `--path`. The first clone uses `--from URL_OR_LOCAL_GIT_REPO`, then `BUDDY_REPO`,
 then the authenticated GitHub user's `buddy-home`. Later runs use the local
 profile. To refresh a checkout, run `git -C ~/.agents/buddy pull --ff-only`
 and then `buddy init`. Git publication stays explicit.
 
-Edit `~/.agents/buddy/buddy.toml` to select deployment paths.
+Edit `buddy.toml` in the active profile to select deployment paths.
 
 ```toml
 agents = ["codex", "claude", "cursor", "gemini", "agy"]

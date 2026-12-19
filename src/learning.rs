@@ -195,7 +195,7 @@ pub fn learn(h: &Path, c: &Config, a: Learn) -> Result<()> {
             let p = s.proposals.get_mut(id).context("unknown proposal")?;
             ensure!(p.decision.is_empty(), "already decided");
             if matches!(a.action, Some(Action::Accept { .. })) {
-                let root = home::root(h);
+                let root = home::root(h)?;
                 home::lock(&root)?;
                 home::portable(&p.text)?;
                 if let Some(name) = &p.skill {
@@ -273,7 +273,7 @@ pub fn learn(h: &Path, c: &Config, a: Learn) -> Result<()> {
     Ok(())
 }
 pub fn recall(h: &Path, c: &Config, a: Recall) -> Result<()> {
-    let p = home::root(h);
+    let p = home::root(h)?;
     let q = a.query.to_lowercase();
     let show = |name: &str, text: &str| {
         for line in text.lines().filter(|l| l.to_lowercase().contains(&q)) {
