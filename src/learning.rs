@@ -197,6 +197,7 @@ pub fn learn(h: &Path, c: &Config, a: Learn) -> Result<()> {
             if matches!(a.action, Some(Action::Accept { .. })) {
                 let root = home::root(h);
                 home::lock(&root)?;
+                home::portable(&p.text)?;
                 if let Some(name) = &p.skill {
                     home::learned(&root, name, &p.text)?
                 } else {

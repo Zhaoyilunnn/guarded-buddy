@@ -112,6 +112,25 @@ pub(crate) fn lock(p: &Path) -> Result<Lock> {
 pub(crate) fn object(p: &Path, e: &Entry) -> PathBuf {
     p.join("store").join(&e.hash)
 }
+/// Reject common user-specific path literals on ingestion. Existing pinned
+/// snapshots remain readable so their owners can migrate them.
+pub(crate) fn portable(text: &str) -> Result<()> {
+    static LOCAL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"(?im)(?:^|[\s="'`(])(?:/mnt/[a-z]/|/(?:home|Users)/[\w.-]*[\w-][\w.-]*/|[a-z]:[\\/]+Users[\\/]+[\w.-]+[\\/]+)"#).unwrap()
+    });
+    ensure!(
+        !LOCAL.is_match(text),
+        "machine-specific path detected; use a local environment variable or runtime discovery"
+    );
+    Ok(())
+}
+
+fn candidate_hash(dir: &Path) -> Result<String> {
+    let hash = snapshot(dir, None)?;
+    portable(&fs::read_to_string(dir.join("SKILL.md"))?)?;
+    Ok(hash)
+}
+
 fn clean(b: &[u8]) -> Result<()> {
     let t = String::from_utf8_lossy(b);
     ensure!(
@@ -202,6 +221,7 @@ pub(crate) fn put(p: &Path, name: &str, dir: &Path, source: &str, expected: &str
     ensure!(!store.is_symlink(), "linked store");
     let tmp = tempfile::tempdir_in(&store)?;
     let hash = snapshot(dir, Some(tmp.path()))?;
+    portable(&fs::read_to_string(tmp.path().join("SKILL.md"))?)?;
     ensure!(hash == expected, "skill changed during capture");
     let target = store.join(&hash);
     if target.try_exists()? {
@@ -326,7 +346,7 @@ pub fn capture(h: &Path, a: Capture) -> Result<()> {
                 }
                 continue;
             }
-            match snapshot(&real, None) {
+            match candidate_hash(&real) {
                 Ok(hash) => {
                     println!("{} {} {} {}", name, &hash[..12], source, path.display());
                     let entry = groups
@@ -387,7 +407,7 @@ pub fn capture(h: &Path, a: Capture) -> Result<()> {
             put(&p, &name, &dir, &source, &hash)?
         }
     }
-    if !a.only {
+    if !a.only && a.skill.is_none() {
         for n in l.keys().filter(|n| !seen.contains(*n)) {
             println!("missing {n} (kept)");
         }
@@ -398,6 +418,7 @@ pub fn capture(h: &Path, a: Capture) -> Result<()> {
     if let Some(file) = a.instructions {
         let bytes = fs::read_to_string(file)?;
         clean(bytes.as_bytes())?;
+        portable(&bytes)?;
         println!("import AGENTS.md");
         if a.write {
             let out = p.join("AGENTS.md");
@@ -461,7 +482,7 @@ pub fn update(h: &Path, a: Update) -> Result<()> {
         "expected one matching skill, found {}",
         found.len()
     );
-    let hash = snapshot(&found[0], None)?;
+    let hash = candidate_hash(&found[0])?;
     println!("{} {} -> {hash}", a.name, old.hash);
     if a.write && hash != old.hash {
         let source = if url == format!("https://github.com/{}.git", old.source) {

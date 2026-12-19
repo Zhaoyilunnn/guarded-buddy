@@ -196,3 +196,41 @@ fn local_learning_requires_acceptance_and_remembers_rejection() {
         .success()
         .stdout(contains("Always show units."));
 }
+
+#[test]
+fn machine_paths_are_not_pinned_and_skill_filter_is_scoped() {
+    let t = tempdir().unwrap();
+    let h = t.path();
+    new(h);
+    write(h, ".agents/skills/other/SKILL.md", "other");
+    buddy(h).args(["capture", "--write"]).assert().success();
+    for path in [
+        "/mnt/d/Example Vault/",
+        "/Users/example/notes",
+        "/home/user/notes",
+        r"C:\Users\example\Notes",
+    ] {
+        write(
+            h,
+            ".agents/skills/demo/SKILL.md",
+            &format!("Search `{path}`"),
+        );
+        buddy(h)
+            .args(["capture", "--skill", "demo", "--write"])
+            .assert()
+            .failure()
+            .stderr(contains("machine-specific path"))
+            .stdout(predicates::prelude::PredicateBooleanExt::not(contains(
+                "missing other",
+            )));
+    }
+    write(
+        h,
+        ".agents/skills/demo/SKILL.md",
+        r#"Search "$OBSIDIAN_VAULT" or "$HOME/notes""#,
+    );
+    buddy(h)
+        .args(["capture", "--skill", "demo", "--write"])
+        .assert()
+        .success();
+}

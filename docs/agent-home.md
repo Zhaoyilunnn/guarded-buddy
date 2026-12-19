@@ -65,6 +65,18 @@ gh repo create buddy-home --private --source=. --remote=origin --push
 Force-add only the reviewed snapshot tree to include assets ignored by upstream
 rules. Keep account credentials, learned evidence and conversation logs off Git.
 
+### Portable paths
+
+Use a runtime lookup or a per-machine environment variable such as
+`OBSIDIAN_VAULT` for local directories. Verify the selected root exists and
+ask which one to use when discovery finds several. Keep actual paths out of
+the shared profile. New imports, updates and accepted proposals screen skill
+entry files and instructions for common WSL drive mounts and named home
+directories on Linux, macOS and Windows. This heuristic can flag examples
+and does not check every possible path or auxiliary script. Existing pins
+remain readable. To migrate one, edit a separate copy, pin it with
+`buddy update NAME --from DIR --write`, then run `buddy init`.
+
 ## New machine
 
 Install Rust, Git and the desired agent clients. Authenticate GitHub CLI
