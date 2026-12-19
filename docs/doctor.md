@@ -33,3 +33,7 @@ SMTP delivery, model availability, cloud replication, history format completenes
 and actual write success are not verified. A readable mutt configuration is not
 proof that outgoing mail works. Source file discovery does not parse conversations.
 Warnings explain checks that require manual verification.
+
+When `~/.agents/buddy` exists, doctor validates its agent list, lockfile and
+skill snapshot contents. Run `buddy init --check` to inspect deployed paths
+and the optional gstack checkout. See [Agent home](agent-home.md).

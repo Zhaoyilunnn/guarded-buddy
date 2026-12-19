@@ -146,6 +146,20 @@ pub fn check(home: &Path) -> Report {
         "Config",
         path.display().to_string(),
     );
+    if crate::home::root(home).exists() {
+        match crate::home::health(home) {
+            Ok(n) => report.add(
+                Status::Pass,
+                "Agent profile",
+                format!("{n} verified snapshots. Use buddy init --check for native entries."),
+            ),
+            Err(_) => report.add(
+                Status::Fail,
+                "Agent profile",
+                "Profile verification failed. Run buddy init --check.",
+            ),
+        }
+    }
     inspect(&mut report, home, &config);
     report
 }

@@ -1,0 +1,728 @@
+//! Portable, content-addressed skill snapshots. External installers require explicit opt-in.
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    process::Command,
+};
+use walkdir::WalkDir;
+
+#[derive(clap::Args, Debug)]
+pub struct Init {
+    /// Trusted Git URL or local repository. Defaults to BUDDY_REPO or gh's <login>/buddy-home
+    #[arg(long, conflicts_with_all=["new","check"])]
+    from: Option<String>,
+    /// Create an empty profile without network access
+    #[arg(long, conflicts_with = "check")]
+    new: bool,
+    /// Verify the profile and native entries without writing
+    #[arg(long)]
+    check: bool,
+    /// Use another agent home, e.g. a mounted Windows user directory
+    #[arg(long)]
+    target: Option<PathBuf>,
+    /// Run the pinned upstream gstack installer for Claude (requires Bun)
+    #[arg(long,conflicts_with_all=["new","check","target"])]
+    setup_gstack: bool,
+}
+#[derive(clap::Args, Debug)]
+pub struct Capture {
+    /// Extra home, chezmoi checkout, skills directory or individual skill (repeatable)
+    #[arg(long)]
+    from: Vec<PathBuf>,
+    /// Only scan the explicit roots
+    #[arg(long, requires = "from")]
+    only: bool,
+    /// Record reviewed, unambiguous snapshots in the private profile
+    #[arg(long)]
+    write: bool,
+    /// Select a single skill
+    #[arg(long)]
+    skill: Option<String>,
+    /// Import a reviewed, portable global instructions file
+    #[arg(long)]
+    instructions: Option<PathBuf>,
+}
+#[derive(clap::Args, Debug)]
+pub struct Update {
+    /// Existing skill to refresh
+    name: String,
+    /// Local skill directory, checkout, or trusted Git URL
+    #[arg(long)]
+    from: Option<String>,
+    /// Record the replacement after preview
+    #[arg(long)]
+    write: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Settings {
+    agents: Vec<String>,
+}
+const AGENTS: [&str; 5] = ["codex", "claude", "cursor", "gemini", "agy"];
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Entry {
+    pub(crate) hash: String,
+    source: String,
+}
+type Lock = BTreeMap<String, Entry>;
+pub(crate) fn root(h: &Path) -> PathBuf {
+    h.join(".agents/buddy")
+}
+pub(crate) fn valid(s: &str) -> bool {
+    !s.is_empty()
+        && !s.starts_with('.')
+        && s.len() <= 128
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+}
+pub(crate) fn atomic(p: &Path, b: &[u8]) -> Result<()> {
+    let dir = p.parent().context("missing parent")?;
+    fs::create_dir_all(dir)?;
+    let mut f = tempfile::NamedTempFile::new_in(dir)?;
+    f.write_all(b)?;
+    f.persist(p)?;
+    Ok(())
+}
+fn settings(p: &Path) -> Result<Settings> {
+    let s: Settings = toml::from_str(
+        &fs::read_to_string(p.join("buddy.toml"))
+            .context("missing profile: run buddy init --new or buddy init")?,
+    )?;
+    ensure!(
+        !s.agents.is_empty() && s.agents.iter().all(|a| AGENTS.contains(&a.as_str())),
+        "invalid agents in buddy.toml"
+    );
+    Ok(s)
+}
+pub(crate) fn lock(p: &Path) -> Result<Lock> {
+    let l: Lock = toml::from_str(&fs::read_to_string(p.join("buddy.lock"))?)?;
+    for (name, e) in &l {
+        ensure!(
+            valid(name) && e.hash.len() == 64 && e.hash.bytes().all(|b| b.is_ascii_hexdigit()),
+            "invalid lock entry"
+        );
+    }
+    Ok(l)
+}
+pub(crate) fn object(p: &Path, e: &Entry) -> PathBuf {
+    p.join("store").join(&e.hash)
+}
+fn clean(b: &[u8]) -> Result<()> {
+    let t = String::from_utf8_lossy(b);
+    ensure!(
+        crate::secrets::redact_secrets(&t) == t,
+        "possible secret detected"
+    );
+    Ok(())
+}
+fn executable(path: &Path) -> Result<bool> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        Ok(fs::metadata(path)?.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(false)
+    }
+}
+/// Hash paths, boundaries and contents in deterministic order. Nested links
+/// are never followed: they can escape a checkout or depend on another package.
+fn snapshot(src: &Path, dest: Option<&Path>) -> Result<String> {
+    let src = src.canonicalize()?;
+    ensure!(src.join("SKILL.md").is_file(), "missing SKILL.md");
+    let mut hash = Sha256::new();
+    let mut total = 0;
+    for f in WalkDir::new(&src)
+        .sort_by_file_name()
+        .into_iter()
+        .filter_entry(|e| {
+            !matches!(
+                e.file_name().to_str(),
+                Some(".git" | "node_modules" | ".venv" | "__pycache__" | "target" | ".DS_Store")
+            )
+        })
+    {
+        let f = f?;
+        if f.file_type().is_dir() {
+            continue;
+        }
+        let rel = f.path().strip_prefix(&src)?;
+        let key = rel
+            .to_str()
+            .context("non-UTF8 path")?
+            .replace(std::path::MAIN_SEPARATOR, "/");
+        ensure!(
+            f.file_type().is_file(),
+            "non-portable link or special file {key}"
+        );
+        let lower = f.file_name().to_string_lossy().to_lowercase();
+        ensure!(
+            !lower.starts_with(".env")
+                && !lower.ends_with(".pem")
+                && !lower.ends_with(".key")
+                && !matches!(
+                    lower.as_str(),
+                    "credentials.json" | "secrets.toml" | "id_rsa" | "id_ed25519" | ".npmrc"
+                ),
+            "private file {key}"
+        );
+        total += f.metadata()?.len();
+        ensure!(total <= 64 * 1024 * 1024, "skill exceeds 64 MiB");
+        let b = fs::read(f.path())?;
+        clean(&b).with_context(|| key.clone())?;
+        hash.update((key.len() as u64).to_be_bytes());
+        hash.update(key);
+        hash.update((b.len() as u64).to_be_bytes());
+        hash.update(&b);
+        if let Some(d) = dest {
+            let out = d.join(rel);
+            fs::create_dir_all(out.parent().unwrap())?;
+            fs::write(&out, b)?;
+            #[cfg(unix)]
+            if executable(f.path())? {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(out, fs::Permissions::from_mode(0o755))?;
+            }
+        }
+    }
+    Ok(format!("{:x}", hash.finalize()))
+}
+pub(crate) fn put(p: &Path, name: &str, dir: &Path, source: &str, expected: &str) -> Result<()> {
+    ensure!(valid(name), "invalid skill name");
+    let mut l = lock(p)?;
+    let store = p.join("store");
+    fs::create_dir_all(&store)?;
+    ensure!(!store.is_symlink(), "linked store");
+    let tmp = tempfile::tempdir_in(&store)?;
+    let hash = snapshot(dir, Some(tmp.path()))?;
+    ensure!(hash == expected, "skill changed during capture");
+    let target = store.join(&hash);
+    if target.try_exists()? {
+        ensure!(
+            !target.is_symlink() && snapshot(&target, None)? == hash,
+            "modified object"
+        );
+    } else {
+        fs::rename(tmp.path(), target)?;
+    }
+    l.insert(
+        name.into(),
+        Entry {
+            hash,
+            source: source.into(),
+        },
+    );
+    atomic(
+        &p.join("buddy.lock"),
+        toml::to_string_pretty(&l)?.as_bytes(),
+    )
+}
+pub(crate) fn learned(p: &Path, name: &str, text: &str) -> Result<()> {
+    ensure!(!lock(p)?.contains_key(name), "name already in use");
+    let tmp = tempfile::tempdir()?;
+    fs::write(tmp.path().join("SKILL.md"), text)?;
+    put(p, name, tmp.path(), "learned", &snapshot(tmp.path(), None)?)
+}
+
+const ROOTS: [&str; 8] = [
+    ".agents/skills",
+    ".claude/skills",
+    ".codex/skills",
+    ".cursor/skills",
+    ".gemini/skills",
+    ".gemini/config/skills",
+    ".local/share/chezmoi/dot_codex/skills",
+    "dot_codex/skills",
+];
+fn candidates(base: &Path) -> Result<Vec<(PathBuf, String)>> {
+    let mut dirs = vec![];
+    ensure!(base.is_dir(), "missing {}", base.display());
+    if base.join("SKILL.md").is_file() {
+        return Ok(vec![(base.to_owned(), "local".into())]);
+    }
+    let mut roots: Vec<_> = ROOTS
+        .iter()
+        .map(|r| base.join(r))
+        .filter(|r| r.is_dir())
+        .collect();
+    if roots.is_empty() {
+        roots.push(if base.join("skills").is_dir() {
+            base.join("skills")
+        } else {
+            base.to_owned()
+        });
+    }
+    for r in roots {
+        let npx = r.parent().unwrap_or(&r).join(".skill-lock.json");
+        let data: serde_json::Value = if npx.exists() {
+            serde_json::from_slice(&fs::read(npx)?)?
+        } else {
+            serde_json::Value::Null
+        };
+        for item in fs::read_dir(&r)? {
+            let d = item?.path();
+            let name = d.file_name().unwrap().to_string_lossy();
+            if !d.join("SKILL.md").is_file() || name.starts_with('.') {
+                continue;
+            }
+            let source = if r.ends_with("dot_codex/skills") {
+                "chezmoi"
+            } else {
+                data["skills"][&*name]["source"]
+                    .as_str()
+                    .filter(|s| s.split('/').all(valid))
+                    .unwrap_or("local")
+            };
+            dirs.push((d, source.into()));
+        }
+    }
+    dirs.sort();
+    Ok(dirs)
+}
+pub fn capture(h: &Path, a: Capture) -> Result<()> {
+    let p = root(h);
+    let l = if p.join("buddy.lock").exists() {
+        lock(&p)?
+    } else {
+        ensure!(!a.write, "run buddy init --new first");
+        Lock::new()
+    };
+    let mut bundles = BTreeSet::new();
+    let mut groups = BTreeMap::<String, BTreeMap<String, (PathBuf, String)>>::new();
+    let mut seen = BTreeSet::new();
+    let mut errors = 0;
+    let mut blocked = BTreeSet::new();
+    for base in (!a.only).then_some(h.to_owned()).into_iter().chain(a.from) {
+        for (path, source) in candidates(&base)? {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if a.skill.as_ref().is_some_and(|n| n != &name) {
+                continue;
+            }
+            seen.insert(name.clone());
+            if !valid(&name) {
+                eprintln!("skip invalid name: {}", path.display());
+                errors += 1;
+                continue;
+            }
+            let real = path.canonicalize()?;
+            if let Some(package) = gstack_package(&path) {
+                bundles.insert(package);
+                continue;
+            }
+            if real.starts_with(p.join("store")) {
+                if let Some(entry) = l.get(&name)
+                    && real == object(&p, entry)
+                    && snapshot(&real, None)? != entry.hash
+                {
+                    eprintln!("modified profile snapshot: {name}; use update --from to pin edits");
+                    errors += 1;
+                }
+                continue;
+            }
+            match snapshot(&real, None) {
+                Ok(hash) => {
+                    println!("{} {} {} {}", name, &hash[..12], source, path.display());
+                    let entry = groups
+                        .entry(name)
+                        .or_default()
+                        .entry(hash)
+                        .or_insert((path, source.clone()));
+                    if entry.1 == "local" {
+                        entry.1 = source;
+                    }
+                }
+                Err(e) => {
+                    eprintln!("skip {}: {e:#}", path.display());
+                    if blocked.insert(name) {
+                        errors += 1;
+                    }
+                }
+            }
+        }
+    }
+    for checkout in bundles {
+        let rev = revision(&checkout)?;
+        println!(
+            "external garrytan/gstack {rev} ({}) - local changes excluded",
+            checkout.display()
+        );
+        let pin = p.join("gstack.rev");
+        if a.write {
+            ensure!(
+                !pin.exists() || fs::read_to_string(&pin)?.trim() == rev,
+                "gstack revision conflict"
+            );
+            atomic(&pin, rev.as_bytes())?;
+        }
+    }
+    for (name, versions) in groups {
+        if blocked.contains(&name) {
+            continue;
+        }
+        if versions.len() != 1 {
+            eprintln!("conflict {name}: select with --only --from");
+            errors += 1;
+            continue;
+        }
+        let (hash, (dir, source)) = versions.into_iter().next().unwrap();
+        if let Some(old) = l.get(&name) {
+            if old.hash == hash {
+                continue;
+            }
+            if !a.only {
+                eprintln!("changed {name}: select with --only --from");
+                errors += 1;
+                continue;
+            }
+        }
+        println!("pin {name} {hash}");
+        if a.write {
+            put(&p, &name, &dir, &source, &hash)?
+        }
+    }
+    if !a.only {
+        for n in l.keys().filter(|n| !seen.contains(*n)) {
+            println!("missing {n} (kept)");
+        }
+    }
+    if let Some(n) = a.skill {
+        ensure!(seen.contains(&n), "skill not found: {n}")
+    }
+    if let Some(file) = a.instructions {
+        let bytes = fs::read_to_string(file)?;
+        clean(bytes.as_bytes())?;
+        println!("import AGENTS.md");
+        if a.write {
+            let out = p.join("AGENTS.md");
+            ensure!(
+                !out.exists() || fs::read_to_string(&out)? == bytes,
+                "existing AGENTS.md differs"
+            );
+            atomic(&out, bytes.as_bytes())?;
+        }
+    }
+    ensure!(
+        !a.write || errors == 0,
+        "{errors} unresolved entries; other snapshots retained"
+    );
+    Ok(())
+}
+fn git(args: &[&str], dir: &Path) -> Result<()> {
+    let status = Command::new("git").args(args).arg(dir).status()?;
+    ensure!(status.success(), "git operation failed");
+    Ok(())
+}
+fn clone_repo(url: &str, d: &Path) -> Result<()> {
+    ensure!(
+        !url.starts_with('-') && !url.contains("::"),
+        "invalid Git source"
+    );
+    git(&["clone", "--depth", "1", "--no-local", "--", url], d)
+}
+pub fn update(h: &Path, a: Update) -> Result<()> {
+    let p = root(h);
+    let l = lock(&p)?;
+    let old = l.get(&a.name).context("unknown skill")?;
+    let url = match a.from {
+        Some(s) => s,
+        None => {
+            ensure!(
+                old.source.split('/').count() == 2 && old.source.split('/').all(valid),
+                "provide --from"
+            );
+            format!("https://github.com/{}.git", old.source)
+        }
+    };
+    let tmp = tempfile::tempdir()?;
+    let mut dir = PathBuf::from(&url);
+    if !dir.is_dir() {
+        dir = tmp.path().join("repo");
+        clone_repo(&url, &dir)?;
+    }
+    let mut found = vec![];
+    for item in WalkDir::new(&dir).max_depth(8) {
+        let item = item?;
+        if item.file_type().is_dir()
+            && item.path().join("SKILL.md").is_file()
+            && (item.path() == dir || item.file_name() == a.name.as_str())
+        {
+            found.push(item.into_path())
+        }
+    }
+    ensure!(
+        found.len() == 1,
+        "expected one matching skill, found {}",
+        found.len()
+    );
+    let hash = snapshot(&found[0], None)?;
+    println!("{} {} -> {hash}", a.name, old.hash);
+    if a.write && hash != old.hash {
+        let source = if url == format!("https://github.com/{}.git", old.source) {
+            &old.source
+        } else {
+            "local"
+        };
+        put(&p, &a.name, &found[0], source, &hash)?;
+    }
+    Ok(())
+}
+
+fn validate(p: &Path) -> Result<(Settings, Lock)> {
+    let s = settings(p)?;
+    let l = lock(p)?;
+    ensure!(!p.join("store").is_symlink(), "linked store");
+    for (name, e) in &l {
+        let d = object(p, e);
+        ensure!(
+            !d.is_symlink() && snapshot(&d, None).with_context(|| name.clone())? == e.hash,
+            "{name}: damaged snapshot"
+        );
+    }
+    Ok((s, l))
+}
+fn bootstrap(p: &Path, a: &Init) -> Result<()> {
+    if p.exists() {
+        ensure!(!a.new, "profile already exists");
+        ensure!(a.from.is_none(), "profile already exists");
+        return Ok(());
+    }
+    ensure!(!a.check, "profile missing");
+    let parent = p.parent().unwrap();
+    fs::create_dir_all(parent)?;
+    let tmp = tempfile::tempdir_in(parent)?;
+    let dir = tmp.path().join("profile");
+    if a.new {
+        git(&["init", "-q"], &dir)?;
+        let s = Settings {
+            agents: AGENTS.iter().map(|s| s.to_string()).collect(),
+        };
+        fs::write(dir.join("buddy.toml"), toml::to_string_pretty(&s)?)?;
+        fs::write(dir.join("buddy.lock"), "")?;
+        fs::write(dir.join(".gitattributes"), "store/** -text\n")?;
+    } else {
+        if let Some(s) = a.from.clone().or_else(|| std::env::var("BUDDY_REPO").ok()) {
+            clone_repo(&s, &dir)?;
+        } else {
+            let out = Command::new("gh")
+                .args(["api", "user", "--jq", ".login"])
+                .output()
+                .context("set BUDDY_REPO, use --from, or create a profile with --new")?;
+            let login = std::str::from_utf8(&out.stdout)?.trim();
+            ensure!(
+                out.status.success() && valid(login),
+                "cannot resolve GitHub identity; use --from or --new"
+            );
+            ensure!(
+                Command::new("gh")
+                    .args(["repo", "clone", &format!("{login}/buddy-home")])
+                    .arg(&dir)
+                    .status()?
+                    .success(),
+                "could not clone private profile"
+            );
+        }
+        for item in WalkDir::new(&dir) {
+            ensure!(!item?.file_type().is_symlink(), "profile contains links");
+        }
+        validate(&dir)?;
+    }
+    fs::rename(dir, p)?;
+    Ok(())
+}
+fn connect(src: &Path, dst: &Path, p: &Path, check: bool, copy: bool) -> Result<()> {
+    let existing = dst.try_exists()? || dst.is_symlink();
+    if existing {
+        if dst.canonicalize().ok().as_ref() == Some(&src.canonicalize()?) {
+            return Ok(());
+        }
+        if src.is_dir()
+            && dst.is_dir()
+            && snapshot(dst, None)? == src.file_name().unwrap().to_string_lossy()
+        {
+            return Ok(());
+        }
+        if src.is_file() && dst.is_file() && fs::read(dst)? == fs::read(src)? {
+            return Ok(());
+        }
+        let owned = dst.is_symlink() && fs::read_link(dst)?.parent() == Some(&p.join("store"));
+        ensure!(
+            owned && !copy && !check,
+            "conflict or stale entry: {}",
+            dst.display()
+        );
+    }
+    ensure!(!check, "missing: {}", dst.display());
+    let parent = dst.parent().unwrap();
+    fs::create_dir_all(parent)?;
+    if copy || cfg!(not(unix)) {
+        if src.is_dir() {
+            let tmp = tempfile::tempdir_in(parent)?;
+            snapshot(src, Some(tmp.path()))?;
+            fs::rename(tmp.path(), dst)?;
+        } else {
+            atomic(dst, &fs::read(src)?)?;
+        }
+    } else {
+        #[cfg(unix)]
+        {
+            if existing {
+                let tmp = tempfile::tempdir_in(parent)?;
+                let link = tmp.path().join("link");
+                std::os::unix::fs::symlink(src, &link)?;
+                fs::rename(link, dst)?;
+            } else {
+                std::os::unix::fs::symlink(src, dst)?;
+            }
+        }
+    }
+    println!("installed {}", dst.display());
+    Ok(())
+}
+pub fn init(h: &Path, a: Init) -> Result<()> {
+    let p = root(h);
+    bootstrap(&p, &a)?;
+    let (s, l) = validate(&p)?;
+    let target = a.target.as_deref().unwrap_or(h);
+    let mut dirs = BTreeSet::new();
+    let mut rules = BTreeSet::new();
+    for agent in s.agents {
+        dirs.insert(if agent == "claude" {
+            ".claude/skills"
+        } else {
+            ".agents/skills"
+        });
+        match agent.as_str() {
+            "codex" => {
+                rules.insert(".codex/AGENTS.md");
+            }
+            "claude" => {
+                rules.insert(".claude/CLAUDE.md");
+            }
+            "gemini" | "agy" => {
+                rules.insert(".gemini/GEMINI.md");
+            }
+            _ => {}
+        }
+    }
+    let mut issues = 0;
+    if p.join("gstack.rev").exists()
+        && dirs.contains(".claude/skills")
+        && let Err(err) = gstack(target, &p, a.setup_gstack)
+    {
+        eprintln!("gstack: {err:#}");
+        issues += 1;
+    }
+    let mut deploy = |src: &Path, dst: PathBuf| {
+        if let Err(e) = connect(src, &dst, &p, a.check, a.target.is_some()) {
+            eprintln!("{e:#}");
+            issues += 1;
+        }
+    };
+    for (name, e) in &l {
+        for dir in &dirs {
+            deploy(&object(&p, e), target.join(dir).join(name));
+        }
+    }
+    let instructions = p.join("AGENTS.md");
+    if instructions.is_file() {
+        for rule in rules {
+            deploy(&instructions, target.join(rule));
+        }
+    }
+    println!("{} locked skills; profile {}", l.len(), p.display());
+    ensure!(issues == 0, "{issues} unresolved entries");
+    Ok(())
+}
+
+fn gstack_package(path: &Path) -> Option<PathBuf> {
+    let file = path.join("SKILL.md");
+    if !file.is_symlink() && !path.is_symlink() {
+        return None;
+    }
+    let file = file.canonicalize().ok()?;
+    file.ancestors()
+        .take(3)
+        .find(|p| p.ends_with("gstack") && p.join("setup").is_file() && p.join(".git").exists())
+        .map(Path::to_owned)
+}
+fn revision(dir: &Path) -> Result<String> {
+    let o = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "HEAD"])
+        .output()?;
+    ensure!(o.status.success(), "unable to read gstack revision");
+    Ok(String::from_utf8(o.stdout)?.trim().to_owned())
+}
+fn gstack(h: &Path, p: &Path, setup: bool) -> Result<()> {
+    let rev = fs::read_to_string(p.join("gstack.rev"))?;
+    let rev = rev.trim();
+    ensure!(
+        rev.len() == 40 && rev.bytes().all(|b| b.is_ascii_hexdigit()),
+        "invalid revision"
+    );
+    let d = h.join(".claude/skills/gstack");
+    if d.exists() {
+        ensure!(revision(&d)? == rev, "existing checkout differs from {rev}");
+        ensure!(
+            h.join(".claude/skills/plan-eng-review/SKILL.md").is_file(),
+            "checkout exists but needs setup"
+        );
+        return Ok(());
+    }
+    ensure!(
+        setup,
+        "review garrytan/gstack@{rev} then use buddy init --setup-gstack"
+    );
+    ensure!(
+        Command::new("bun").arg("--version").status()?.success(),
+        "Bun required"
+    );
+    fs::create_dir_all(d.parent().unwrap())?;
+    let tmp = tempfile::tempdir_in(d.parent().unwrap())?;
+    let repo = tmp.path().join("gstack");
+    git(&["init", "-q"], &repo)?;
+    for args in [
+        vec![
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/garrytan/gstack.git",
+        ],
+        vec!["fetch", "--depth=1", "origin", rev],
+        vec!["checkout", "--detach", rev],
+    ] {
+        ensure!(
+            Command::new("git")
+                .current_dir(&repo)
+                .args(args)
+                .status()?
+                .success(),
+            "gstack Git operation failed"
+        );
+    }
+    ensure!(revision(&repo)? == rev, "unexpected gstack checkout");
+    fs::rename(repo, &d)?;
+    ensure!(
+        Command::new("bash")
+            .current_dir(&d)
+            .args(["./setup", "--host", "claude"])
+            .status()?
+            .success(),
+        "gstack setup failed"
+    );
+    Ok(())
+}
+
+pub fn health(h: &Path) -> Result<usize> {
+    let p = root(h);
+    let (_, l) = validate(&p)?;
+    Ok(l.len())
+}

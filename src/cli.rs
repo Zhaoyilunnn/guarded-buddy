@@ -12,7 +12,7 @@ use crate::domain::{AgentKind, DateRange, DomainError};
 #[command(
     name = "buddy",
     version,
-    about = "A guarded buddy — agents on a leash for weekly reports"
+    about = "Archive AI conversations and manage a portable agent environment"
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -21,6 +21,18 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Restore a trusted personal profile and connect local agents
+    Init(crate::home::Init),
+    /// Inventory existing skills and optionally snapshot them
+    Import(crate::home::Capture),
+    /// Detect and optionally record local changes
+    Capture(crate::home::Capture),
+    /// Review or pin a replacement skill from a checkout or Git repository
+    Update(crate::home::Update),
+    /// Propose preferences and skills from user messages
+    Learn(crate::learning::Learn),
+    /// Search the profile and optionally conversation history
+    Recall(crate::learning::Recall),
     /// Diagnose configured features without network requests or file changes
     Doctor,
     /// Receive ChatGPT conversations from the browser extension

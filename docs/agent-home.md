@@ -1,0 +1,170 @@
+# Agent home
+
+A private Git repository at `~/.agents/buddy` holds reviewed skill snapshots
+and optional instructions. Keep it separate from the application and raw archive.
+Only restore repositories you trust. Skills can include programs and instructions
+that agents may execute.
+
+## First machine
+
+```sh
+buddy init --new
+buddy import
+buddy import --from ~/dotfiles --from /mnt/c/Users/example
+buddy import --write
+buddy capture --only --from ~/.codex/skills/my-skill --write
+buddy capture --instructions ~/portable-instructions.md --write
+buddy init --check
+buddy init
+```
+
+Choose the roots you need. Repeat the preview with the same options and
+`--write` to persist it. `--new` creates an empty Git repository without
+network access. `import` and `capture` share the same scanner. Use either
+after third-party installs, local edits or upgrades. Both default to preview.
+`--skill NAME` limits the skill scan. Instructions are imported only when
+specified. Review absolute paths, private information and host-specific
+instructions first. Existing different profile instructions are preserved.
+
+The scanner reads direct skill directories under `.agents`, `.codex`,
+`.claude`, `.cursor`, `.gemini` and `.gemini/config`, plus
+`.local/share/chezmoi/dot_codex/skills` and `dot_codex/skills`.
+`--from` accepts another home, a local checkout, a skills directory or an
+individual skill. `--only` excludes the default home. A directory with
+`SKILL.md` is a single skill. Review plugins and tools separately.
+
+* The directory name identifies a skill. Matching content collapses to one
+  snapshot. Conflicts and changed pins require an explicit selection with
+  `--only --from /path/to/skill`. Missing skills remain pinned.
+* Review stderr. Writes keep successful pins and return nonzero on unresolved
+  entries. Snapshots include scripts and assets. Nested links, special files,
+  likely secrets and skills over 64 MiB are rejected. Git metadata, node_modules,
+  .venv, __pycache__, target and .DS_Store are excluded. Secret detection is
+  heuristic. Check binary files, licenses and the full staged diff before sharing.
+* `buddy.lock` maps each name to its origin hint and SHA-256 snapshot identifier.
+  The digest covers relative paths and file bytes. Git tracks executable bits.
+  Sources include local, chezmoi, learned and Skills CLI origin names.
+  Buddy reads `.skill-lock.json` without changing it. Restored snapshots are
+  managed by Buddy and have no new npm registration.
+* Keep `store/<hash>` immutable, including through symlinks. Edit a separate
+  checkout and pin the result. Old objects stay available. If a snapshot was
+  edited in place, preserve the edits separately before restoring it from Git.
+
+```sh
+cd ~/.agents/buddy
+git status --ignored
+git add buddy.toml buddy.lock .gitattributes
+git add -f store
+# Stage AGENTS.md, gstack.rev and other reviewed profile files if present.
+git diff --cached --stat
+git diff --cached
+git commit -m "Capture agent environment"
+gh repo create buddy-home --private --source=. --remote=origin --push
+```
+
+Force-add only the reviewed snapshot tree to include assets ignored by upstream
+rules. Keep account credentials, learned evidence and conversation logs off Git.
+
+## New machine
+
+Install Rust, Git and the desired agent clients. Authenticate GitHub CLI
+for the default lookup, or use an explicit Git URL with working Git credentials.
+
+```sh
+git clone https://github.com/Zhaoyilunnn/guarded-buddy
+cd guarded-buddy
+cargo install --path .
+buddy init
+buddy init --check
+```
+
+The first clone uses `--from URL_OR_LOCAL_GIT_REPO`, then `BUDDY_REPO`,
+then the authenticated GitHub user's `buddy-home`. Later runs use the local
+profile. To refresh a checkout, run `git -C ~/.agents/buddy pull --ff-only`
+and then `buddy init`. Git publication stays explicit.
+
+Edit `~/.agents/buddy/buddy.toml` to select deployment paths.
+
+```toml
+agents = ["codex", "claude", "cursor", "gemini", "agy"]
+```
+
+| Client | Skills | Optional profile AGENTS.md |
+| --- | --- | --- |
+| Codex | ~/.agents/skills | ~/.codex/AGENTS.md |
+| Cursor | ~/.agents/skills | Configure user rules in Cursor |
+| Gemini CLI and agy | ~/.agents/skills | ~/.gemini/GEMINI.md |
+| Claude Code | ~/.claude/skills | ~/.claude/CLAUDE.md |
+
+Shared directories are visible to every client that reads them. The list
+selects paths and provides no access isolation. Unix uses individual links.
+Other platforms and `buddy init --target /mnt/c/Users/example` use copies.
+Buddy preserves conflicting files and reports stale copies. Only links pointing
+directly into the profile store can be retargeted. Removing a pin does not
+delete installed files. Use `--check` for a read-only path and integrity
+check. Restart clients after changes. File checks cannot guarantee model
+behavior, cloud client access, login state or external runtime dependencies.
+
+Linked gstack installations are grouped by checkout. Only the Git revision
+is saved in `gstack.rev`. Local changes are excluded. Missing gstack reports
+an unresolved dependency while other skills still install. After reviewing
+the pinned upstream code, install Bun and run `buddy init --setup-gstack`
+to clone garrytan/gstack and execute its Claude setup script. The script may
+install dependencies and change client configuration. Existing checkouts
+are preserved. Repair incomplete installations with upstream tooling.
+
+## Updating
+
+```sh
+buddy update example
+buddy update example --from ~/src/example
+buddy update example --from ~/src/example --write
+buddy init
+```
+
+A recorded owner/repo hint defaults to GitHub. Explicit sources accept a
+trusted Git URL or local checkout. Preview prints old and new hashes.
+Inspect changes in the source checkout before writing. An unrelated source
+override becomes a local pin. Restoring from the snapshot requires no upstream
+access. Review and commit new objects and the lockfile together.
+
+## Learning
+
+```sh
+buddy learn --days 30
+buddy learn review
+buddy learn accept ID
+buddy learn reject ID
+buddy learn log
+buddy init
+buddy recall "review"
+buddy recall "experiment" --history --days 90
+```
+
+Learning reads user messages from live sources and the configured sync
+archive. Local mode proposes short explicit instructions beginning with
+phrases such as "Always" or "I prefer". Results are candidates for global
+use. Reject project-specific directions, pasted text and sensitive details.
+Review includes source agent, session and timestamp. Identical proposals
+merge evidence. Local decisions and processed IDs live in
+`~/.local/state/buddy/learn.json`. Protect that file as private data.
+
+For workflow discovery, explicitly configure an OpenAI-compatible endpoint
+in `~/.config/buddy/config.toml` and run `buddy learn --api --days 7`.
+
+```toml
+[llm]
+api_base_url = "https://example.org/v1"
+api_model = "your-model"
+api_key_env = "BUDDY_API_KEY"
+timeout_secs = 120
+```
+
+This sends batches of up to 12 user excerpts (first 1,200 characters each)
+to that provider. Redaction cannot catch every secret. Use a trusted endpoint.
+The model proposes preferences or Markdown skills with evidence indices.
+No tools are exposed. Accepted preferences append to AGENTS.md and may
+immediately affect linked clients. Accepted skills create a new pin.
+Existing names are protected. Rejected proposals remain local.
+Recall searches profile AGENTS.md, PROFILE.md, memory Markdown and pinned
+SKILL.md files by case-insensitive substring. History search is opt-in.

@@ -1,19 +1,22 @@
 # guarded-buddy
 
-`buddy` turns AI chat history into a weekly Markdown report.
+`buddy` archives AI chats, writes weekly reports and restores your agent environment.
 
 ```text
-Codex · Cursor · Claude Code · Gemini · ChatGPT
-    └── buddy wr collect  →  daily Markdown
-        └── buddy wr report  →  out/<date-range>/report.md
+history  →  buddy wr     →  report.md
+history  →  buddy learn  →  review  →  private profile
+profile  →  buddy init   →  local agents
 ```
 
 ```sh
 cargo install --path .
+buddy init         # restore a trusted private buddy-home repo via gh
 buddy doctor       # read-only checks
 buddy wr sources   # inspect inputs
 buddy wr run       # collect the last 7 days, then summarize in the background
 ```
+
+First machine? [Capture your skills and create a private profile](docs/agent-home.md).
 
 `buddy wr run` uses `claude` by default. Choose another CLI or an OpenAI-compatible
 API in [`~/.config/buddy/config.toml`](docs/configuration.md).
@@ -22,6 +25,9 @@ then `buddy wr report`.
 
 | Command | What it does |
 | --- | --- |
+| [`buddy import` / `capture`](docs/agent-home.md) | Preview or snapshot installed skills. |
+| [`buddy init` / `update`](docs/agent-home.md) | Restore a profile or change a pin. |
+| [`buddy learn` / `recall`](docs/agent-home.md#learning) | Review proposals or search local knowledge. |
 | [`buddy wr`](docs/wr-run.md) | Collect, summarize, or mail a report via mutt. |
 | [`buddy sync`](docs/buddy-sync.md) | Copy new and changed chats to a per-device archive. Never propagate deletions. |
 | [`buddy web serve`](docs/chatgpt-sync.md) | Receive chats saved manually from the [ChatGPT extension](extension/chatgpt). |

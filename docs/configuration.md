@@ -23,3 +23,8 @@ max_body_mib = 100             # maximum browser upload request size in MiB
 ```
 
 Priority: **CLI flag > config > defaults**.
+
+The [agent profile](agent-home.md) uses a separate `~/.agents/buddy/buddy.toml`.
+`buddy init` reads `BUDDY_REPO` for an initial clone when `--from` is absent.
+`buddy learn --api` requires explicit `llm.api_base_url`, `llm.api_key_env` and
+`llm.api_model` even if weekly reports use the CLI.

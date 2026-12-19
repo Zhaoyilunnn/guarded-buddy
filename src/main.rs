@@ -27,6 +27,11 @@ fn main() -> anyhow::Result<()> {
 
     match cli.command {
         Command::Doctor => unreachable!("doctor is dispatched before config loading"),
+        Command::Init(a) => buddy::home::init(&default_home, a)?,
+        Command::Import(a) | Command::Capture(a) => buddy::home::capture(&default_home, a)?,
+        Command::Update(a) => buddy::home::update(&default_home, a)?,
+        Command::Learn(a) => buddy::learning::learn(&default_home, &config, a)?,
+        Command::Recall(a) => buddy::learning::recall(&default_home, &config, a)?,
         Command::Web(args) => buddy::web::run(args.command, &default_home, &config)?,
         Command::Sync(args) => {
             let settings = cli::resolve_sync(&args, &config, &default_home)?;
