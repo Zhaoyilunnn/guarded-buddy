@@ -25,8 +25,8 @@ then `buddy wr report`.
 
 | Command | What it does |
 | --- | --- |
-| [`buddy import` / `capture`](docs/agent-home.md) | Preview or snapshot installed skills. |
-| [`buddy init` / `update`](docs/agent-home.md) | Restore a profile or change a pin. |
+| [`buddy import` / `capture`](docs/agent-home.md) | Record GitHub sources for Skills CLI and snapshot other skills. |
+| [`buddy init` / `update`](docs/agent-home.md) | Restore a profile, run Skills CLI with `init --setup-skills`, or change a snapshot pin. |
 | [`buddy learn` / `recall`](docs/agent-home.md#learning) | Review proposals or search local knowledge. |
 | [`buddy wr`](docs/wr-run.md) | Collect, summarize, or mail a report via mutt. |
 | [`buddy sync`](docs/buddy-sync.md) | Copy new and changed chats to a per-device archive. Never propagate deletions. |

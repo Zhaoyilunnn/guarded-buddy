@@ -13,7 +13,7 @@ keep the conversation archive separate from the agent profile.
 ```text
 DIR/
 ├── history/    devices/ and chatgpt/
-└── home/       buddy.toml, buddy-lock.toml, store/, optional AGENTS.md
+└── home/       buddy.toml, buddy-lock.toml, store/, optional skills-cli.toml and AGENTS.md
 ```
 
 When DIR already contains `buddy-history/` or `buddy-home/`, buddy uses those
@@ -78,8 +78,8 @@ individual skill. `--only` excludes the default home. A directory with
 * `buddy-lock.toml` maps each name to its origin hint and SHA-256 snapshot identifier.
   The digest covers relative paths and file bytes. Git tracks executable bits.
   Sources include local, chezmoi, learned and Skills CLI origin names.
-  Buddy reads `.skill-lock.json` without changing it. Restored snapshots are
-  managed by Buddy and have no new npm registration.
+  GitHub registrations in `~/.agents/.skill-lock.json` go into
+  `skills-cli.toml` instead. Buddy leaves the Skills CLI lockfile to its owner.
 * Keep `store/<hash>` immutable, including through symlinks. Edit a separate
   checkout and pin the result. Old objects stay available. If a snapshot was
   edited in place, preserve the edits separately before restoring it from Git.
@@ -96,7 +96,7 @@ echo 'store/** -text' > .gitattributes
 git status --ignored
 git add buddy.toml buddy-lock.toml .gitattributes
 git add -f store
-# Stage AGENTS.md, gstack.rev and other reviewed profile files if present.
+# Stage skills-cli.toml, AGENTS.md, gstack.rev and other reviewed profile files if present.
 git diff --cached --stat
 git diff --cached
 git commit -m "Capture agent environment"
@@ -166,7 +166,43 @@ to clone garrytan/gstack and execute its Claude setup script. The script may
 install dependencies and change client configuration. Existing checkouts
 are preserved. Repair incomplete installations with upstream tooling.
 
-## Updating
+## GitHub skills
+
+Use Skills CLI to install and update global GitHub skills. Run capture after
+installing a skill or changing its source. Review the preview before writing.
+
+```sh
+npx skills add mattpocock/skills -g -a codex claude-code --skill tdd
+buddy capture --skill tdd
+buddy capture --skill tdd --write
+```
+
+For entries with `sourceType = "github"`, Buddy records only the repository
+and optional Git ref in `skills-cli.toml`. A pinned commit keeps the old name
+available if upstream renames a skill. To follow a different ref, reinstall
+with Skills CLI and capture the new source. Remove obsolete entries from the
+manifest explicitly. Capture keeps missing entries for recovery.
+
+```toml
+tdd = "mattpocock/skills"
+decision-mapping = "mattpocock/skills#5d78bd0903420f97c791f834201e550c765699f8"
+```
+
+On a new machine, review the sources and install Node.js with npx. Plain
+`buddy init` reports missing registrations. Run `buddy init --setup-skills`
+to invoke `npx --yes skills add` globally for missing names grouped by
+repository and ref. This requires network access and runs third-party code.
+It targets the shared skills directory through Codex and adds Claude Code
+when configured. Existing conflicting paths block installation. Use
+`buddy init --check` to verify registrations and skill files offline.
+The setup flag cannot be combined with `--check`, `--new` or `--target`.
+
+For older profiles, back up the profile and check local edits before
+migrating. Replace Buddy links with Skills CLI installations and remove the
+corresponding entries from `buddy-lock.toml` before capturing their sources.
+Keep historical objects for rollback. A name cannot appear in both manifests.
+
+## Updating Buddy snapshots
 
 ```sh
 buddy update example

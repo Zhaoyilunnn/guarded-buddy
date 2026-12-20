@@ -10,6 +10,8 @@ use std::{
     process::Command,
 };
 use walkdir::WalkDir;
+#[path = "skills_cli.rs"]
+mod skills_cli;
 
 #[derive(clap::Args, Debug)]
 pub struct Init {
@@ -31,6 +33,9 @@ pub struct Init {
     /// Run the pinned upstream gstack installer for Claude (requires Bun)
     #[arg(long,conflicts_with_all=["new","check","target"])]
     setup_gstack: bool,
+    /// Restore missing GitHub skills with npx skills
+    #[arg(long,conflicts_with_all=["new","check","target"])]
+    setup_skills: bool,
 }
 #[derive(clap::Args, Debug)]
 pub struct Capture {
@@ -305,6 +310,10 @@ pub(crate) fn put(p: &Path, name: &str, dir: &Path, source: &str, expected: &str
     ensure!(valid(name), "invalid skill name");
     let previous = fs::read(p.join("buddy-lock.toml"))?;
     let mut l = lock(p)?;
+    ensure!(
+        !skills_cli::profile(p)?.contains_key(name),
+        "{name} is managed by npx skills"
+    );
     let store = p.join("store");
     fs::create_dir_all(&store)?;
     ensure!(!store.is_symlink(), "linked store");
@@ -416,18 +425,33 @@ pub fn capture(h: &Path, a: Capture) -> Result<()> {
         ensure!(!a.write, "run buddy init --new first");
         Lock::new()
     };
+    let mut external = skills_cli::profile(&p)?;
+    let bases: Vec<_> = (!a.only)
+        .then_some(h.to_owned())
+        .into_iter()
+        .chain(a.from)
+        .collect();
+    for base in &bases {
+        skills_cli::capture(base, &p, &l, a.skill.as_deref(), a.write, &mut external)?;
+    }
     let mut bundles = BTreeSet::new();
     let mut groups = BTreeMap::<String, BTreeMap<String, (PathBuf, String)>>::new();
     let mut seen = BTreeSet::new();
     let mut errors = 0;
     let mut blocked = BTreeSet::new();
-    for base in (!a.only).then_some(h.to_owned()).into_iter().chain(a.from) {
+    for base in bases {
         for (path, source) in candidates(&base)? {
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
             if a.skill.as_ref().is_some_and(|n| n != &name) {
                 continue;
             }
             seen.insert(name.clone());
+            if external.contains_key(&name) {
+                if a.skill.is_some() {
+                    println!("{name} is managed by npx skills");
+                }
+                continue;
+            }
             if !valid(&name) {
                 eprintln!("skip invalid name: {}", path.display());
                 errors += 1;
@@ -552,6 +576,11 @@ fn clone_repo(url: &str, d: &Path) -> Result<()> {
 pub fn update(h: &Path, a: Update) -> Result<()> {
     let p = root(h)?;
     let l = lock(&p)?;
+    ensure!(
+        !skills_cli::profile(&p)?.contains_key(&a.name),
+        "{} is managed by npx skills; use npx skills update",
+        a.name
+    );
     let old = l.get(&a.name).context("unknown skill")?;
     let url = match a.from {
         Some(s) => s,
@@ -600,6 +629,9 @@ pub fn update(h: &Path, a: Update) -> Result<()> {
 fn validate(p: &Path) -> Result<(Settings, Lock)> {
     let s = settings(p)?;
     let l = lock(p)?;
+    for name in skills_cli::profile(p)?.keys() {
+        ensure!(!l.contains_key(name), "duplicate skill ownership: {name}");
+    }
     ensure!(!p.join("store").is_symlink(), "linked store");
     for (name, e) in &l {
         let d = object(p, e);
@@ -737,6 +769,13 @@ pub fn init(h: &Path, a: Init) -> Result<()> {
         atomic(&crate::config::Config::default_path(h), text.as_bytes())?;
     }
     let target = a.target.as_deref().unwrap_or(h);
+    skills_cli::restore(
+        target,
+        &skills_cli::profile(&p)?,
+        &s.agents,
+        a.setup_skills,
+        a.check,
+    )?;
     let mut dirs = BTreeSet::new();
     let mut rules = BTreeSet::new();
     for agent in s.agents {

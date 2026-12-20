@@ -313,3 +313,70 @@ fn sibling_layout_preserves_existing_sync_settings() {
     let cfg = buddy::config::Config::load(&h.join(".config/buddy/config.toml")).unwrap();
     assert_eq!(cfg.sync.device.as_deref(), Some("laptop"));
 }
+
+#[test]
+fn github_skills_have_one_owner_and_restore_only_on_request() {
+    use std::os::unix::fs::PermissionsExt;
+    let src = tempdir().unwrap();
+    let h = src.path();
+    new(h);
+    let lock = r#"{"skills":{"demo":{"sourceType":"github","source":"org/repo","ref":"abc123"}}}"#;
+    write(h, ".agents/.skill-lock.json", lock);
+    write(h, ".agents/skills/demo/SKILL.md", "original");
+    std::os::unix::fs::symlink("../../.agents/skills/demo", {
+        fs::create_dir_all(h.join(".claude/skills")).unwrap();
+        h.join(".claude/skills/demo")
+    })
+    .unwrap();
+    buddy(h).args(["capture", "--write"]).assert().success();
+    let p = h.join(".agents/buddy");
+    let sources = fs::read_to_string(p.join("skills-cli.toml")).unwrap();
+    assert!(sources.contains("org/repo#abc123"));
+    assert!(
+        !fs::read_to_string(p.join("buddy-lock.toml"))
+            .unwrap()
+            .contains("demo")
+    );
+    buddy(h)
+        .args(["update", "demo", "--write"])
+        .assert()
+        .failure()
+        .stderr(contains("npx skills"));
+    let dst = tempdir().unwrap();
+    let d = dst.path();
+    new(d);
+    write(d, ".agents/buddy/skills-cli.toml", &sources);
+    write(
+        d,
+        "bin/npx",
+        &format!(
+            r#"#!/bin/sh
+set -eu
+echo "$@" >> "$HOME/calls"
+mkdir -p "$HOME/.agents/skills/demo"
+echo demo > "$HOME/.agents/skills/demo/SKILL.md"
+echo '{lock}' > "$HOME/.agents/.skill-lock.json"
+"#
+        ),
+    );
+    fs::set_permissions(d.join("bin/npx"), fs::Permissions::from_mode(0o755)).unwrap();
+    buddy(d)
+        .arg("init")
+        .assert()
+        .success()
+        .stdout(contains("--setup-skills"));
+    buddy(d).args(["init", "--check"]).assert().failure();
+    assert!(!d.join(".agents/skills/demo").exists());
+    for _ in 0..2 {
+        buddy(d)
+            .env("PATH", format!("{}/bin:/usr/bin:/bin", d.display()))
+            .args(["init", "--setup-skills"])
+            .assert()
+            .success();
+    }
+    let calls = fs::read_to_string(d.join("calls")).unwrap();
+    assert_eq!(calls.lines().count(), 1);
+    assert!(calls.contains("skills add https://github.com/org/repo.git#abc123"));
+    assert!(calls.contains("--skill demo"));
+    buddy(d).args(["init", "--check"]).assert().success();
+}
