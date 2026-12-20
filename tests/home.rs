@@ -38,7 +38,7 @@ fn restore_private_git_profile_and_verify() {
         .success();
     let p = h.join(".agents/buddy");
     assert!(
-        fs::read_to_string(p.join("buddy.lock"))
+        fs::read_to_string(p.join("buddy-lock.toml"))
             .unwrap()
             .contains("org/project")
     );
@@ -114,7 +114,7 @@ fn conflict_preview_and_update_preserve_unowned_skills() {
         .stderr(contains("conflict demo"));
     buddy(h).args(["capture", "--write"]).assert().failure();
     assert_eq!(
-        fs::read_to_string(h.join(".agents/buddy/buddy.lock")).unwrap(),
+        fs::read_to_string(h.join(".agents/buddy/buddy-lock.toml")).unwrap(),
         ""
     );
     buddy(h)
@@ -309,7 +309,7 @@ fn sibling_layout_preserves_existing_sync_settings() {
         .assert()
         .success();
     buddy(h).args(["init", "--path"]).arg(h).assert().success();
-    assert!(h.join("buddy-home/buddy.lock").exists());
+    assert!(h.join("buddy-home/buddy-lock.toml").exists());
     let cfg = buddy::config::Config::load(&h.join(".config/buddy/config.toml")).unwrap();
     assert_eq!(cfg.sync.device.as_deref(), Some("laptop"));
 }

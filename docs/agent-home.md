@@ -13,7 +13,7 @@ keep the conversation archive separate from the agent profile.
 ```text
 DIR/
 ├── history/    devices/ and chatgpt/
-└── home/       buddy.toml, buddy.lock, store/, optional AGENTS.md
+└── home/       buddy.toml, buddy-lock.toml, store/, optional AGENTS.md
 ```
 
 When DIR already contains `buddy-history/` or `buddy-home/`, buddy uses those
@@ -33,7 +33,7 @@ Run `buddy init --path DIR` followed by `buddy init --check`.
 
 Use one writer at a time and wait for sync between machines. Each pin saves
 the previous lock under `lock-history/<sha256>.toml`. To roll back, preserve
-the current lock, copy the desired version over `buddy.lock`, and run
+the current lock, copy the desired version over `buddy-lock.toml`, and run
 `buddy init`. Review installed entries that no longer have pins. A local
 writer guard and change checks cannot serialize offline machines. Resolve
 provider conflict copies manually. Only remove a stale `.buddy-writing`
@@ -75,7 +75,7 @@ individual skill. `--only` excludes the default home. A directory with
   likely secrets and skills over 64 MiB are rejected. Git metadata, node_modules,
   .venv, __pycache__, target and .DS_Store are excluded. Secret detection is
   heuristic. Check binary files, licenses and the full staged diff before sharing.
-* `buddy.lock` maps each name to its origin hint and SHA-256 snapshot identifier.
+* `buddy-lock.toml` maps each name to its origin hint and SHA-256 snapshot identifier.
   The digest covers relative paths and file bytes. Git tracks executable bits.
   Sources include local, chezmoi, learned and Skills CLI origin names.
   Buddy reads `.skill-lock.json` without changing it. Restored snapshots are
@@ -94,7 +94,7 @@ cd ~/.agents/buddy
 git init
 echo 'store/** -text' > .gitattributes
 git status --ignored
-git add buddy.toml buddy.lock .gitattributes
+git add buddy.toml buddy-lock.toml .gitattributes
 git add -f store
 # Stage AGENTS.md, gstack.rev and other reviewed profile files if present.
 git diff --cached --stat

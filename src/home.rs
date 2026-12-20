@@ -172,7 +172,7 @@ fn settings(p: &Path) -> Result<Settings> {
     Ok(s)
 }
 pub(crate) fn lock(p: &Path) -> Result<Lock> {
-    let l: Lock = toml::from_str(&fs::read_to_string(p.join("buddy.lock"))?)?;
+    let l: Lock = toml::from_str(&fs::read_to_string(p.join("buddy-lock.toml"))?)?;
     for (name, e) in &l {
         ensure!(
             valid(name) && e.hash.len() == 64 && e.hash.bytes().all(|b| b.is_ascii_hexdigit()),
@@ -303,7 +303,7 @@ impl Drop for LockWriter {
 }
 pub(crate) fn put(p: &Path, name: &str, dir: &Path, source: &str, expected: &str) -> Result<()> {
     ensure!(valid(name), "invalid skill name");
-    let previous = fs::read(p.join("buddy.lock"))?;
+    let previous = fs::read(p.join("buddy-lock.toml"))?;
     let mut l = lock(p)?;
     let store = p.join("store");
     fs::create_dir_all(&store)?;
@@ -328,11 +328,11 @@ pub(crate) fn put(p: &Path, name: &str, dir: &Path, source: &str, expected: &str
             source: source.into(),
         },
     );
-    let path = p.join("buddy.lock");
+    let path = p.join("buddy-lock.toml");
     let _guard = LockWriter::acquire(p)?;
     ensure!(
         fs::read(&path)? == previous,
-        "buddy.lock changed during capture; retry"
+        "buddy-lock.toml changed during capture; retry"
     );
     let backup = p
         .join("lock-history")
@@ -342,7 +342,7 @@ pub(crate) fn put(p: &Path, name: &str, dir: &Path, source: &str, expected: &str
     }
     ensure!(
         fs::read(&path)? == previous,
-        "buddy.lock changed during capture; retry"
+        "buddy-lock.toml changed during capture; retry"
     );
     atomic(&path, toml::to_string_pretty(&l)?.as_bytes())
 }
@@ -410,7 +410,7 @@ fn candidates(base: &Path) -> Result<Vec<(PathBuf, String)>> {
 }
 pub fn capture(h: &Path, a: Capture) -> Result<()> {
     let p = root(h)?;
-    let l = if p.join("buddy.lock").exists() {
+    let l = if p.join("buddy-lock.toml").exists() {
         lock(&p)?
     } else {
         ensure!(!a.write, "run buddy init --new first");
@@ -627,7 +627,7 @@ fn bootstrap(p: &Path, a: &Init) -> Result<()> {
             agents: AGENTS.iter().map(|s| s.to_string()).collect(),
         };
         fs::write(dir.join("buddy.toml"), toml::to_string_pretty(&s)?)?;
-        fs::write(dir.join("buddy.lock"), "")?;
+        fs::write(dir.join("buddy-lock.toml"), "")?;
     } else {
         if let Some(s) = a.from.clone().or_else(|| std::env::var("BUDDY_REPO").ok()) {
             clone_repo(&s, &dir)?;
