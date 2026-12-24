@@ -33,7 +33,7 @@ pub struct Init {
     /// Run the pinned upstream gstack installer for Claude (requires Bun)
     #[arg(long,conflicts_with_all=["new","check","target"])]
     setup_gstack: bool,
-    /// Restore missing GitHub skills with npx skills
+    /// Restore missing global skills with npx skills
     #[arg(long,conflicts_with_all=["new","check","target"])]
     setup_skills: bool,
 }
@@ -45,7 +45,10 @@ pub struct Capture {
     /// Only scan the explicit roots
     #[arg(long, requires = "from")]
     only: bool,
-    /// Record reviewed, unambiguous snapshots in the private profile
+    /// Only capture global Skills CLI registrations from this machine
+    #[arg(long, conflicts_with_all=["from","only","instructions"])]
+    npx: bool,
+    /// Record reviewed sources and snapshots in the private profile
     #[arg(long)]
     write: bool,
     /// Select a single skill
@@ -432,7 +435,16 @@ pub fn capture(h: &Path, a: Capture) -> Result<()> {
         .chain(a.from)
         .collect();
     for base in &bases {
-        skills_cli::capture(base, &p, &l, a.skill.as_deref(), a.write, &mut external)?;
+        let (installed, changed) =
+            skills_cli::capture(base, &p, &l, a.skill.as_deref(), a.write, &mut external)?;
+        if a.npx {
+            ensure!(
+                a.skill.is_none() || installed > 0,
+                "no matching Skills CLI installation"
+            );
+            println!("{installed} installed Skills CLI skills, {changed} new or changed sources");
+            return Ok(());
+        }
     }
     let mut bundles = BTreeSet::new();
     let mut groups = BTreeMap::<String, BTreeMap<String, (PathBuf, String)>>::new();

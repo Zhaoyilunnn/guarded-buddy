@@ -78,7 +78,7 @@ individual skill. `--only` excludes the default home. A directory with
 * `buddy-lock.toml` maps each name to its origin hint and SHA-256 snapshot identifier.
   The digest covers relative paths and file bytes. Git tracks executable bits.
   Sources include local, chezmoi, learned and Skills CLI origin names.
-  GitHub registrations in `~/.agents/.skill-lock.json` go into
+  Remote registrations in `~/.agents/.skill-lock.json` go into
   `skills-cli.toml` instead. Buddy leaves the Skills CLI lockfile to its owner.
 * Keep `store/<hash>` immutable, including through symlinks. Edit a separate
   checkout and pin the result. Old objects stay available. If a snapshot was
@@ -166,32 +166,46 @@ to clone garrytan/gstack and execute its Claude setup script. The script may
 install dependencies and change client configuration. Existing checkouts
 are preserved. Repair incomplete installations with upstream tooling.
 
-## GitHub skills
+## Global Skills CLI installations
 
-Use Skills CLI to install and update global GitHub skills. Run capture after
+Use Skills CLI to install and update global skills. Run capture after
 installing a skill or changing its source. Review the preview before writing.
 
 ```sh
 npx skills add mattpocock/skills -g -a codex claude-code --skill tdd
-buddy capture --skill tdd
-buddy capture --skill tdd --write
+buddy capture --npx
+buddy capture --npx --write
 ```
 
-For entries with `sourceType = "github"`, Buddy records only the repository
-and optional Git ref in `skills-cli.toml`. A pinned commit keeps the old name
+The `--npx` flag reads the current user's global `~/.agents/.skill-lock.json`
+and checks for `~/.agents/skills/<name>/SKILL.md`. It skips unregistered
+directories and missing installations. It never scans other agent roots,
+captures instructions, or creates snapshots. Use `--skill NAME` to select
+one registration. The flag conflicts with `--from`, `--only`, and
+`--instructions`. Plain capture also records remote sources.
+
+Buddy stores GitHub repository names, other remote Git URLs, and well-known
+base URLs in `skills-cli.toml`. Older well-known entries derive the base from
+the URL before `/.well-known/`. Machine-local paths and project dependencies
+are excluded from this portable manifest. URLs containing passwords or query
+parameters are rejected. Review sources before sharing. Restoring a name
+requires the provider to still offer it at the recorded source.
+
+A pinned commit keeps the old name
 available if upstream renames a skill. To follow a different ref, reinstall
 with Skills CLI and capture the new source. Remove obsolete entries from the
 manifest explicitly. Capture keeps missing entries for recovery.
 
 ```toml
 tdd = "mattpocock/skills"
+lark-doc = "https://open.feishu.cn"
 decision-mapping = "mattpocock/skills#5d78bd0903420f97c791f834201e550c765699f8"
 ```
 
 On a new machine, review the sources and install Node.js with npx. Plain
 `buddy init` reports missing registrations. Run `buddy init --setup-skills`
 to invoke `npx --yes skills add` globally for missing names grouped by
-repository and ref. This requires network access and runs third-party code.
+source and ref. This requires network access and runs third-party code.
 It targets the shared skills directory through Codex and adds Claude Code
 when configured. Existing conflicting paths block installation. Use
 `buddy init --check` to verify registrations and skill files offline.

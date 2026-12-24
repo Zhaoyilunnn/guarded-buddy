@@ -25,7 +25,7 @@ then `buddy wr report`.
 
 | Command | What it does |
 | --- | --- |
-| [`buddy import` / `capture`](docs/agent-home.md) | Record GitHub sources for Skills CLI and snapshot other skills. |
+| [`buddy import` / `capture`](docs/agent-home.md) | Use `buddy capture --npx --write` to record global Skills CLI sources only. Omit `--npx` to include local snapshots. |
 | [`buddy init` / `update`](docs/agent-home.md) | Restore a profile, run Skills CLI with `init --setup-skills`, or change a snapshot pin. |
 | [`buddy learn` / `recall`](docs/agent-home.md#learning) | Review proposals or search local knowledge. |
 | [`buddy wr`](docs/wr-run.md) | Collect, summarize, or mail a report via mutt. |

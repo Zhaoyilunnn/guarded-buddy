@@ -380,3 +380,56 @@ echo '{lock}' > "$HOME/.agents/.skill-lock.json"
     assert!(calls.contains("--skill demo"));
     buddy(d).args(["init", "--check"]).assert().success();
 }
+
+#[test]
+fn npx_capture_only_records_installed_sources() {
+    let tmp = tempdir().unwrap();
+    let h = tmp.path();
+    new(h);
+    write(
+        h,
+        ".agents/.skill-lock.json",
+        r#"{"skills":{
+        "one":{"sourceType":"well-known","sourceUrl":"https://example.org/.well-known/skills/one/SKILL.md"},
+        "two":{"sourceType":"well-known","sourceBaseUrl":"https://example.org/"},
+        "three":{"sourceType":"gitlab","sourceUrl":"https://gitlab.com/group/project.git","ref":"test"},
+        "four":{"sourceType":"github","source":"org/repo"},
+        "gone":{"sourceType":"github","source":"org/old"}
+    }}"#,
+    );
+    for name in ["one", "two", "three", "four", "custom"] {
+        write(h, &format!(".agents/skills/{name}/SKILL.md"), "demo");
+    }
+    let p = h.join(".agents/buddy");
+    let path = p.join("skills-cli.toml");
+    buddy(h)
+        .args(["capture", "--npx"])
+        .assert()
+        .success()
+        .stdout(contains("4 installed"));
+    assert!(!path.exists());
+    buddy(h)
+        .args(["capture", "--npx", "--write"])
+        .assert()
+        .success();
+    let manifest = fs::read_to_string(&path).unwrap();
+    assert_eq!(manifest.matches("https://example.org").count(), 2);
+    assert!(manifest.contains("https://gitlab.com/group/project.git#test"));
+    assert!(manifest.contains("org/repo"));
+    assert!(!manifest.contains("gone") && !manifest.contains("custom"));
+    assert!(
+        fs::read_to_string(p.join("buddy-lock.toml"))
+            .unwrap()
+            .is_empty()
+    );
+    buddy(h)
+        .args(["capture", "--npx", "--write"])
+        .assert()
+        .success()
+        .stdout(contains("0 new"));
+    buddy(h)
+        .args(["capture", "--npx", "--from", "."])
+        .assert()
+        .failure();
+    buddy(h).args(["init", "--check"]).assert().success();
+}
