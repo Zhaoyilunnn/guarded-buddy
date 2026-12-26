@@ -433,3 +433,101 @@ fn npx_capture_only_records_installed_sources() {
         .failure();
     buddy(h).args(["init", "--check"]).assert().success();
 }
+
+#[test]
+fn legacy_learning_is_reviewable_and_editable_before_application() {
+    let t = tempdir().unwrap();
+    let h = t.path();
+    new(h);
+    write(
+        h,
+        ".local/state/buddy/learn.json",
+        r#"{"processed":[],"proposals":{"legacy":{"text":"Always do that.","evidence":["example"]}}}"#,
+    );
+    buddy(h)
+        .args(["learn", "review", "legacy"])
+        .assert()
+        .success()
+        .stdout(contains("Legacy proposal"));
+    buddy(h)
+        .args(["learn", "accept", "legacy"])
+        .assert()
+        .failure();
+    write(h, "action", "For reports, cite the test configuration.");
+    buddy(h)
+        .args(["learn", "edit", "legacy", "--trigger", "Reports", "--file"])
+        .arg(h.join("action"))
+        .assert()
+        .success()
+        .stdout(contains("+- For reports"));
+    buddy(h)
+        .args(["learn", "diff", "legacy"])
+        .assert()
+        .success()
+        .stdout(contains("AGENTS.md"));
+    buddy(h)
+        .args(["learn", "accept", "legacy"])
+        .assert()
+        .success();
+    let file = h.join(".agents/buddy/AGENTS.md");
+    assert!(
+        fs::read_to_string(&file)
+            .unwrap()
+            .contains("cite the test configuration")
+    );
+    buddy(h)
+        .args(["learn", "rollback", "legacy"])
+        .assert()
+        .success();
+    assert!(!file.exists());
+    buddy(h)
+        .args(["learn", "log"])
+        .assert()
+        .success()
+        .stdout(contains("rolled back"));
+}
+
+#[test]
+fn project_learning_filters_sessions_and_preserves_user_files() {
+    let t = tempdir().unwrap();
+    let h = t.path();
+    let d = h.join("project");
+    write(&d, "AGENTS.md", "# Notes\n");
+    let ts = chrono::Local::now().to_rfc3339();
+    for (i, dir) in [&d, &h.join("other")].iter().enumerate() {
+        fs::create_dir_all(dir).unwrap();
+        let text = format!(
+            r#"{{"timestamp":"{ts}","type":"session_meta","payload":{{"session_id":"s{i}","cwd":"{}"}}}}
+{{"timestamp":"{ts}","type":"event_msg","payload":{{"type":"user_message","message":"Always include sample {i}."}}}}
+{{"timestamp":"{ts}","type":"event_msg","payload":{{"type":"user_message","message":"Check token sk-abcdefghijklmnopqrstuvwxyz"}}}}"#,
+            dir.display()
+        );
+        write(
+            h,
+            &format!(".codex/sessions/2026/01/01/rollout-{i}.jsonl"),
+            &text,
+        );
+    }
+    buddy(h)
+        .args(["learn", "--project"])
+        .arg(&d)
+        .assert()
+        .success()
+        .stdout(contains("1 pending"));
+    let out = buddy(h).args(["learn", "review"]).output().unwrap();
+    let review = String::from_utf8(out.stdout).unwrap();
+    assert!(review.contains("sample 0"));
+    let id = review.split_whitespace().next().unwrap();
+    buddy(h)
+        .args(["learn", "evidence", id])
+        .assert()
+        .success()
+        .stdout(contains("[REDACTED]"));
+    buddy(h).args(["learn", "accept", id]).assert().success();
+    assert!(!h.join(".agents/buddy/AGENTS.md").exists());
+    buddy(h).args(["learn", "rollback", id]).assert().success();
+    assert_eq!(
+        fs::read_to_string(d.join("AGENTS.md")).unwrap(),
+        "# Notes\n"
+    );
+}

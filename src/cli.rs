@@ -29,7 +29,7 @@ pub enum Command {
     Capture(crate::home::Capture),
     /// Review or pin a replacement skill from a checkout or Git repository
     Update(crate::home::Update),
-    /// Propose preferences and skills from user messages
+    /// Review and apply evidence-backed instruction and skill patches
     Learn(crate::learning::Learn),
     /// Search the profile and optionally conversation history
     Recall(crate::learning::Recall),

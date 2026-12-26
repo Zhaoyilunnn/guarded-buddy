@@ -4,7 +4,7 @@
 
 ```text
 history  →  buddy wr     →  report.md
-history  →  buddy learn  →  review  →  private profile
+history  →  buddy learn  →  review patch  →  profile or project
 profile  →  buddy init   →  local agents
 ```
 
@@ -27,7 +27,7 @@ then `buddy wr report`.
 | --- | --- |
 | [`buddy import` / `capture`](docs/agent-home.md) | Use `buddy capture --npx --write` to record global Skills CLI sources only. Omit `--npx` to include local snapshots. |
 | [`buddy init` / `update`](docs/agent-home.md) | Restore a profile, run Skills CLI with `init --setup-skills`, or change a snapshot pin. |
-| [`buddy learn` / `recall`](docs/agent-home.md#learning) | Review proposals or search local knowledge. |
+| [`buddy learn` / `recall`](docs/agent-home.md#learning) | Review, edit and roll back instruction and skill patches, or search local knowledge. |
 | [`buddy wr`](docs/wr-run.md) | Collect, summarize, or mail a report via mutt. |
 | [`buddy sync`](docs/buddy-sync.md) | Copy new and changed chats to a per-device archive. Never propagate deletions. |
 | [`buddy web serve`](docs/chatgpt-sync.md) | Receive chats saved manually from the [ChatGPT extension](extension/chatgpt). |

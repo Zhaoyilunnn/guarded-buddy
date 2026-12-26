@@ -233,7 +233,7 @@ fn executable(path: &Path) -> Result<bool> {
 }
 /// Hash paths, boundaries and contents in deterministic order. Nested links
 /// are never followed: they can escape a checkout or depend on another package.
-fn snapshot(src: &Path, dest: Option<&Path>) -> Result<String> {
+pub(crate) fn snapshot(src: &Path, dest: Option<&Path>) -> Result<String> {
     let src = src.canonicalize()?;
     ensure!(src.join("SKILL.md").is_file(), "missing SKILL.md");
     let mut hash = Sha256::new();
@@ -295,9 +295,9 @@ fn snapshot(src: &Path, dest: Option<&Path>) -> Result<String> {
 }
 /// Serialize local publishers. A sync service can still produce a remote
 /// conflict, so retain each previous lockfile by content.
-struct LockWriter(PathBuf);
+pub(crate) struct LockWriter(PathBuf);
 impl LockWriter {
-    fn acquire(p: &Path) -> Result<Self> {
+    pub(crate) fn acquire(p: &Path) -> Result<Self> {
         let d = p.join(".buddy-writing");
         fs::create_dir(&d)
             .context("profile write in progress; check .buddy-writing before retrying")?;
@@ -310,9 +310,26 @@ impl Drop for LockWriter {
     }
 }
 pub(crate) fn put(p: &Path, name: &str, dir: &Path, source: &str, expected: &str) -> Result<()> {
+    put_checked(p, name, dir, source, expected, None)
+}
+
+fn put_checked(
+    p: &Path,
+    name: &str,
+    dir: &Path,
+    source: &str,
+    expected: &str,
+    base: Option<Option<&str>>,
+) -> Result<()> {
     ensure!(valid(name), "invalid skill name");
     let previous = fs::read(p.join("buddy-lock.toml"))?;
     let mut l = lock(p)?;
+    if let Some(base) = base {
+        ensure!(
+            l.get(name).map(|e| e.hash.as_str()) == base,
+            "skill changed since review"
+        );
+    }
     ensure!(
         !skills_cli::profile(p)?.contains_key(name),
         "{name} is managed by npx skills"
@@ -340,17 +357,25 @@ pub(crate) fn put(p: &Path, name: &str, dir: &Path, source: &str, expected: &str
             source: source.into(),
         },
     );
+    publish_lock(p, name, &previous, &l)
+}
+
+fn publish_lock(p: &Path, name: &str, previous: &[u8], l: &Lock) -> Result<()> {
     let path = p.join("buddy-lock.toml");
     let _guard = LockWriter::acquire(p)?;
+    ensure!(
+        !skills_cli::profile(p)?.contains_key(name),
+        "managed by Skills CLI"
+    );
     ensure!(
         fs::read(&path)? == previous,
         "buddy-lock.toml changed during capture; retry"
     );
     let backup = p
         .join("lock-history")
-        .join(format!("{:x}.toml", Sha256::digest(&previous)));
+        .join(format!("{:x}.toml", Sha256::digest(previous)));
     if !backup.exists() {
-        atomic(&backup, &previous)?
+        atomic(&backup, previous)?
     }
     ensure!(
         fs::read(&path)? == previous,
@@ -358,11 +383,60 @@ pub(crate) fn put(p: &Path, name: &str, dir: &Path, source: &str, expected: &str
     );
     atomic(&path, toml::to_string_pretty(&l)?.as_bytes())
 }
-pub(crate) fn learned(p: &Path, name: &str, text: &str) -> Result<()> {
-    ensure!(!lock(p)?.contains_key(name), "name already in use");
+pub(crate) fn remote_skills(p: &Path) -> Result<Vec<String>> {
+    Ok(skills_cli::profile(p)?.into_keys().collect())
+}
+
+pub(crate) fn verified_skill(p: &Path, e: &Entry) -> Result<PathBuf> {
+    let dir = object(p, e);
+    ensure!(
+        !p.join("store").is_symlink() && !dir.is_symlink() && snapshot(&dir, None)? == e.hash,
+        "modified skill snapshot"
+    );
+    Ok(dir)
+}
+
+/// Preserve the complete skill tree and only replace its Markdown entry point.
+pub(crate) fn learned(p: &Path, name: &str, text: &str, old: Option<&Entry>) -> Result<String> {
     let tmp = tempfile::tempdir()?;
+    if let Some(entry) = old {
+        let dir = verified_skill(p, entry)?;
+        ensure!(
+            snapshot(&dir, Some(tmp.path()))? == entry.hash,
+            "skill changed during copy"
+        );
+    }
     fs::write(tmp.path().join("SKILL.md"), text)?;
-    put(p, name, tmp.path(), "learned", &snapshot(tmp.path(), None)?)
+    let hash = snapshot(tmp.path(), None)?;
+    put_checked(
+        p,
+        name,
+        tmp.path(),
+        "learned",
+        &hash,
+        Some(old.map(|e| e.hash.as_str())),
+    )?;
+    Ok(hash)
+}
+
+pub(crate) fn undo_learned(p: &Path, name: &str, hash: &str, old: Option<Entry>) -> Result<()> {
+    let previous = fs::read(p.join("buddy-lock.toml"))?;
+    let mut pins = lock(p)?;
+    let current = pins.remove(name).context("missing skill")?;
+    ensure!(
+        current.hash == hash && current.source == "learned",
+        "skill changed after acceptance"
+    );
+    verified_skill(p, &current)?;
+    if let Some(entry) = old {
+        ensure!(
+            entry.hash.len() == 64 && entry.hash.bytes().all(|c| c.is_ascii_hexdigit()),
+            "invalid old pin"
+        );
+        verified_skill(p, &entry)?;
+        pins.insert(name.into(), entry);
+    }
+    publish_lock(p, name, &previous, &pins)
 }
 
 const ROOTS: [&str; 8] = [

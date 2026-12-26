@@ -233,27 +233,62 @@ access. Review and commit new objects and the lockfile together.
 
 ## Learning
 
+Start offline. Discovery reads live sources and the configured archive for the
+last 30 calendar days by default. Only acceptance changes a target.
+
 ```sh
 buddy learn --days 30
 buddy learn review
+buddy learn review ID
+buddy learn evidence ID
+buddy learn diff ID
+buddy learn edit ID --file action.txt --trigger "When reporting benchmarks"
+buddy learn diff ID
 buddy learn accept ID
-buddy learn reject ID
-buddy learn log
 buddy init
-buddy recall "review"
-buddy recall "experiment" --history --days 90
+buddy learn log
 ```
 
-Learning reads user messages from live sources and the configured sync
-archive. Local mode proposes short explicit instructions beginning with
-phrases such as "Always" or "I prefer". Results are candidates for global
-use. Reject project-specific directions, pasted text and sensitive details.
-Review includes source agent, session and timestamp. Identical proposals
-merge evidence. Local decisions and processed IDs live in
-`~/.local/state/buddy/learn.json`. Protect that file as private data.
+Use `buddy learn reject ID` to dismiss a pending change. Use
+`buddy learn rollback ID` to reverse an accepted patch. Both acceptance and
+rollback check the target for drift. If a pending patch is stale, read the
+new target and use edit to refresh the base. After rollback, run `buddy init`
+and inspect stale links for removed entries. Existing files in the clients
+are never automatically deleted. Profile instructions can affect linked
+clients immediately.
 
-For workflow discovery, explicitly configure an OpenAI-compatible endpoint
-in `~/.config/buddy/config.toml` and run `buddy learn --api --days 7`.
+### Scope and review
+
+- Offline detection looks for short, explicit standing instructions. It
+  filters common questions, multiline pastes and sensitive data. It merges
+  matching actions across sessions after normalizing case, spaces and final
+  punctuation. Review the scope even when the wording is explicit.
+- Review shows scope, target, trigger, action, rationale and evidence counts.
+  Evidence shows session IDs, timestamps and redacted conversation windows.
+  A single-session inference needs another session or a manual edit before
+  acceptance. Direct standing instructions can be accepted immediately.
+- Profile rules target AGENTS.md. An action file contains one standalone
+  rule with its condition. The trigger is review metadata. To replace a
+  unique existing bullet, add `--before='- Old rule.'` to edit. Use an
+  empty before argument to return to append mode.
+- Use `buddy learn edit ID --skill NAME --file action.txt` to target a
+  Buddy snapshot. Existing skills accept one rule and preserve scripts and
+  assets in a new snapshot. New skills require a complete SKILL.md with
+  YAML name and description. External Skills CLI registrations are protected.
+  Rollback restores the prior pin without changing unrelated pins.
+- Use `buddy learn --project DIR` for a separate scan of sessions with a
+  local working directory inside DIR. Project patches target that directory's
+  AGENTS.md or, for model-proposed facts, BUDDY-MEMORY.md. Review the
+  absolute project directory before acceptance. Buddy does not commit files.
+- Keep `~/.local/state/buddy/learn.json` private. It contains processed IDs,
+  decisions, context excerpts and rollback records. Older proposals keep
+  their IDs. Edit legacy proposals before accepting them. Earlier decisions
+  have no rollback records. The new API prompt can revisit older messages.
+
+### Optional model analysis
+
+Configure a trusted OpenAI-compatible endpoint in
+`~/.config/buddy/config.toml`. Start with a small date range.
 
 ```toml
 [llm]
@@ -263,11 +298,30 @@ api_key_env = "BUDDY_API_KEY"
 timeout_secs = 120
 ```
 
-This sends batches of up to 12 user excerpts (first 1,200 characters each)
-to that provider. Redaction cannot catch every secret. Use a trusted endpoint.
-The model proposes preferences or Markdown skills with evidence indices.
-No tools are exposed. Accepted preferences append to AGENTS.md and may
-immediately affect linked clients. Accepted skills create a new pin.
-Existing names are protected. Rejected proposals remain local.
+```sh
+buddy learn --api --days 7
+buddy learn --api --project "$PWD" --days 7
+```
+
+Each request includes up to 12 user messages (1,200 characters each),
+preceding and following turns and follow-up feedback (400 characters each).
+The model also sees pseudonymous session IDs, excerpts of scope-specific
+instructions and Buddy skill entry points (16,000 characters total), external
+skill names and up to 64 candidate or decision summaries. Secret filtering
+is heuristic. Never use this option with a provider that should not see
+those materials. The model receives no tools.
+
+The model can relate corrections or approvals to surrounding replies,
+propose a replacement for an existing rule, suggest a workflow or attach
+evidence to a previous proposal. Each completed batch is checkpointed.
+Local and API scans track processed messages separately.
+
+### Recall
+
+```sh
+buddy recall "review"
+buddy recall "experiment" --history --days 90
+```
+
 Recall searches profile AGENTS.md, PROFILE.md, memory Markdown and pinned
 SKILL.md files by case-insensitive substring. History search is opt-in.
