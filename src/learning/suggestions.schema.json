@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["suggestions"],
+  "properties": {
+    "suggestions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["indices", "merge", "skill", "memory", "before", "trigger", "text", "reason"],
+        "properties": {
+          "indices": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 1},
+          "merge": {"type": ["string", "null"]},
+          "skill": {"type": ["string", "null"]},
+          "memory": {"type": "boolean"},
+          "before": {"type": "string"},
+          "trigger": {"type": "string"},
+          "text": {"type": "string"},
+          "reason": {"type": "string"}
+        }
+      }
+    }
+  }
+}

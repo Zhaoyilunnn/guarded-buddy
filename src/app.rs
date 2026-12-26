@@ -97,23 +97,56 @@ pub fn summarize_range_dir(
     };
     let rendered = engine.render(&ctx);
     let prompt = assemble_prompt(&rendered, mode, range_dir, &summary.files);
+    summarizer(backend, Purpose::Report(range_dir))?.summarize(&prompt)
+}
+
+pub(crate) enum Purpose<'a> {
+    Report(&'a Path),
+    Learn,
+}
+
+/// Both workflows resolve the same backend. Only reports persist an agent log.
+pub(crate) fn summarizer(
+    backend: &EffectiveBackend,
+    purpose: Purpose<'_>,
+) -> Result<Box<dyn Summarizer>, ReportError> {
+    let timeout = Duration::from_secs(backend.timeout_secs);
     match backend.kind {
         BackendKind::Cli => {
-            let spec = match &backend.cli_cmd {
+            let mut spec = match &backend.cli_cmd {
                 Some(cmd) => parse_custom_cmd(cmd)?,
                 None => preset(&backend.cli_name)
                     .ok_or_else(|| ReportError::UnknownCliPreset(backend.cli_name.clone()))?,
             };
-            CliSummarizer::new(spec, Duration::from_secs(backend.timeout_secs))
-                .with_log(range_dir)?
-                .summarize(&prompt)
+            if matches!(purpose, Purpose::Learn)
+                && backend.cli_cmd.is_none()
+                && backend.cli_name == "codex"
+            {
+                spec.args.splice(
+                    1..1,
+                    [
+                        "--ephemeral",
+                        "--sandbox",
+                        "read-only",
+                        "--no-subagents",
+                        "--ignore-user-config",
+                        "--output-schema",
+                        "suggestions.schema.json",
+                    ]
+                    .map(String::from),
+                );
+            }
+            let cli = CliSummarizer::new(spec, timeout);
+            Ok(Box::new(match purpose {
+                Purpose::Report(dir) => cli.with_log(dir)?,
+                Purpose::Learn => cli,
+            }))
         }
-        BackendKind::Api => ApiSummarizer::new(
-            ReqwestClient::with_timeout(Duration::from_secs(backend.timeout_secs)),
+        BackendKind::Api => Ok(Box::new(ApiSummarizer::new(
+            ReqwestClient::with_timeout(timeout),
             backend.api_base_url.clone(),
             backend.api_key_env.clone(),
             backend.api_model.clone(),
-        )
-        .summarize(&prompt),
+        ))),
     }
 }

@@ -166,7 +166,7 @@ fn local_learning_requires_acceptance_and_remembers_rejection() {
     write(h, ".codex/sessions/2026/01/01/rollout-test.jsonl", &text);
     for _ in 0..2 {
         buddy(h)
-            .arg("learn")
+            .args(["learn", "--offline"])
             .assert()
             .success()
             .stdout(contains("2 pending"));
@@ -185,7 +185,7 @@ fn local_learning_requires_acceptance_and_remembers_rejection() {
             .success();
     }
     buddy(h)
-        .arg("learn")
+        .args(["learn", "--offline"])
         .assert()
         .success()
         .stdout(contains("0 pending"));
@@ -509,7 +509,7 @@ fn project_learning_filters_sessions_and_preserves_user_files() {
         );
     }
     buddy(h)
-        .args(["learn", "--project"])
+        .args(["learn", "--offline", "--project"])
         .arg(&d)
         .assert()
         .success()
@@ -530,4 +530,148 @@ fn project_learning_filters_sessions_and_preserves_user_files() {
         fs::read_to_string(d.join("AGENTS.md")).unwrap(),
         "# Notes\n"
     );
+}
+
+fn learn_input(h: &Path) {
+    let ts = chrono::Local::now().to_rfc3339();
+    write(
+        h,
+        ".codex/sessions/2026/01/01/rollout-offline.jsonl",
+        &format!(
+            r#"{{"timestamp":"{ts}","type":"session_meta","payload":{{"session_id":"learn-test","cwd":"/test"}}}}
+{{"timestamp":"{ts}","type":"event_msg","payload":{{"type":"user_message","message":"Always show the units in charts."}}}}"#
+        ),
+    );
+}
+
+fn fake_codex(h: &Path, body: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = h.join("bin");
+    write(h, "bin/codex", &format!("#!/bin/sh\nset -eu\n{body}\n"));
+    fs::set_permissions(bin.join("codex"), fs::Permissions::from_mode(0o755)).unwrap();
+    bin
+}
+
+#[test]
+fn learn_codex_uses_schema_stdin_and_rebuilds_only_pending() {
+    let t = tempdir().unwrap();
+    let h = t.path();
+    new(h);
+    learn_input(h);
+    let bin = fake_codex(
+        h,
+        r#"
+echo "$@" >> "$HOME/calls"
+test -s suggestions.schema.json
+test "$PWD" != "$HOME"
+input=$(while IFS= read -r line || [ -n "$line" ]; do printf "%s" "$line"; done)
+case "$input" in *"Always show the units in charts."*) ;; *) exit 3;; esac
+echo '{"suggestions":[{"indices":[0],"merge":null,"skill":null,"memory":false,"before":"","trigger":"Charts","text":"Label chart axes with units.","reason":"Avoid ambiguity."}]}'
+"#,
+    );
+    let run = |args: &[&str]| {
+        buddy(h).env("PATH", &bin).args(args).assert().success();
+    };
+    run(&["learn", "--offline"]);
+    assert!(!h.join("calls").exists());
+    run(&["learn", "--pending-only"]);
+    let calls = fs::read_to_string(h.join("calls")).unwrap();
+    for arg in [
+        "exec",
+        "--ephemeral",
+        "--sandbox read-only",
+        "--output-schema suggestions.schema.json",
+        "--skip-git-repo-check",
+        " -\n",
+    ] {
+        assert!(calls.contains(arg), "{calls}");
+    }
+    buddy(h)
+        .args(["learn", "review"])
+        .assert()
+        .success()
+        .stdout(contains("Label chart axes with units."))
+        .stdout(contains("Trigger: Charts"));
+    buddy(h)
+        .args(["learn", "log"])
+        .assert()
+        .success()
+        .stdout(contains("superseded"));
+    assert!(!h.join(".agents/buddy/AGENTS.md").exists());
+    run(&["learn"]);
+    run(&["learn"]);
+    assert_eq!(
+        fs::read_to_string(h.join("calls")).unwrap().lines().count(),
+        1
+    );
+}
+
+#[test]
+fn configured_cli_failure_preserves_pending_and_api_has_priority() {
+    let t = tempdir().unwrap();
+    let h = t.path();
+    new(h);
+    learn_input(h);
+    write(
+        h,
+        ".config/buddy/config.toml",
+        "[llm]\nbackend='cli'\ncli_cmd='my-model'\napi_key_env='BUDDY_NONEXISTENT_TEST_TOKEN'\n",
+    );
+    let bin = fake_codex(h, "echo 'invalid' > \"$HOME/ran\"; echo 'invalid'");
+    fs::rename(bin.join("codex"), bin.join("my-model")).unwrap();
+    buddy(h).args(["learn", "--offline"]).assert().success();
+    let state = h.join(".local/state/buddy/learn.json");
+    let before = fs::read(&state).unwrap();
+    for flag in ["--api", "--pending-only"] {
+        buddy(h)
+            .args(["learn", "--offline", flag])
+            .assert()
+            .failure();
+    }
+    buddy(h)
+        .env("PATH", &bin)
+        .env_remove("BUDDY_NONEXISTENT_TEST_TOKEN")
+        .args(["learn", "--api"])
+        .assert()
+        .failure()
+        .stderr(contains("BUDDY_NONEXISTENT_TEST_TOKEN"));
+    assert!(!h.join("ran").exists());
+    buddy(h)
+        .env("PATH", &bin)
+        .args(["learn", "--pending-only"])
+        .assert()
+        .failure()
+        .stderr(contains("invalid learning response"));
+    assert!(h.join("ran").exists());
+    assert_eq!(fs::read(&state).unwrap(), before);
+}
+
+#[test]
+fn default_learning_uses_model_without_rule_prefix_and_checkpoints() {
+    let t = tempdir().unwrap();
+    let h = t.path();
+    new(h);
+    learn_input(h);
+    let path = h.join(".codex/sessions/2026/01/01/rollout-offline.jsonl");
+    fs::write(
+        &path,
+        fs::read_to_string(&path)
+            .unwrap()
+            .replace("Always show", "Show"),
+    )
+    .unwrap();
+    let bin = fake_codex(
+        h,
+        "echo ran >> \"$HOME/calls\"; echo '{\"suggestions\":[]}'",
+    );
+    for _ in 0..2 {
+        buddy(h)
+            .env("PATH", &bin)
+            .args(["learn", "--days", "7"])
+            .assert()
+            .success()
+            .stderr(contains("via codex"))
+            .stdout(contains("0 pending"));
+    }
+    assert_eq!(fs::read_to_string(h.join("calls")).unwrap(), "ran\n");
 }

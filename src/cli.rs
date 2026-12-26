@@ -29,7 +29,7 @@ pub enum Command {
     Capture(crate::home::Capture),
     /// Review or pin a replacement skill from a checkout or Git repository
     Update(crate::home::Update),
-    /// Review and apply evidence-backed instruction and skill patches
+    /// Use the configured model to propose instruction and skill patches, or --offline for local rules
     Learn(crate::learning::Learn),
     /// Search the profile and optionally conversation history
     Recall(crate::learning::Recall),
@@ -388,7 +388,7 @@ pub fn resolve_backend(
             .cli_name
             .clone()
             .or_else(|| config.llm.cli_name.clone())
-            .unwrap_or_else(|| "claude".to_string()),
+            .unwrap_or_else(|| "codex".to_string()),
         cli_cmd: args.cmd.clone().or_else(|| config.llm.cli_cmd.clone()),
         template: args
             .template

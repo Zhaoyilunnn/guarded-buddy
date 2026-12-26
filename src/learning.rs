@@ -1,12 +1,11 @@
 //! Keep raw evidence and decisions outside the Git profile.
 use crate::{
+    app::{Purpose, summarizer},
+    cli::{BackendArgs, BackendKind, resolve_backend},
     config::Config,
     domain::{DateRange, Role},
     home,
-    report::{
-        Prompt, Summarizer,
-        api_backend::{ApiSummarizer, ReqwestClient},
-    },
+    report::{Prompt, Summarizer},
     secrets::redact_secrets,
 };
 use anyhow::{Context, Result, ensure};
@@ -16,19 +15,27 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
-    time::Duration,
 };
 mod extract;
 mod patches;
 use patches::{Catalog, Undo};
 
 #[derive(Debug, clap::Args)]
+#[command(
+    about = "Analyze redacted conversation windows and policy excerpts via [llm] (default: Codex CLI). Use --offline to keep discovery local."
+)]
 pub struct Learn {
     #[command(subcommand)]
     action: Option<Action>,
     #[arg(long,default_value_t=30,value_parser=clap::value_parser!(u32).range(1..=36500))]
     days: u32,
-    /// Send redacted conversation windows, policy excerpts and candidate summaries to the configured API
+    /// Use local rules only. No model calls or network access
+    #[arg(long, conflicts_with_all = ["api","pending_only"])]
+    offline: bool,
+    /// Analyze only unedited pending candidates with saved context in this scope
+    #[arg(long, conflicts_with = "days")]
+    pending_only: bool,
+    /// Override the shared [llm] backend and use its API settings
     #[arg(long)]
     api: bool,
     /// Restrict discovery to this working tree and target its AGENTS.md or BUDDY-MEMORY.md
@@ -122,18 +129,19 @@ struct Window {
 fn id(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))[..20].into()
 }
-fn model(c: &Config) -> Result<ApiSummarizer<ReqwestClient>> {
-    let llm = &c.llm;
-    Ok(ApiSummarizer::new(
-        ReqwestClient::with_timeout(Duration::from_secs(llm.timeout_secs.unwrap_or(120))),
-        llm.api_base_url
-            .clone()
-            .context("configure llm.api_base_url")?,
-        llm.api_key_env
-            .clone()
-            .context("configure llm.api_key_env")?,
-        llm.api_model.clone().context("configure llm.api_model")?,
-    ))
+fn model(c: &Config, api: bool) -> Result<Box<dyn Summarizer>> {
+    let args = BackendArgs {
+        backend: api.then(|| "api".into()),
+        ..Default::default()
+    };
+    let backend = resolve_backend(&args, c, None)?;
+    let label = match backend.kind {
+        BackendKind::Api => "API",
+        BackendKind::Cli if backend.cli_cmd.is_some() => "custom CLI",
+        BackendKind::Cli => &backend.cli_name,
+    };
+    eprintln!("Learning via {label} with redacted context. Use --offline for rules only.");
+    Ok(summarizer(&backend, Purpose::Learn)?)
 }
 
 fn session_count(p: &Proposal, s: &State) -> usize {
@@ -313,9 +321,20 @@ pub fn learn(h: &Path, c: &Config, a: Learn) -> Result<()> {
                     "choose a project directory"
                 );
             }
-            let api = a.api.then(|| model(c)).transpose()?;
+            let engine = (!a.offline).then(|| model(c, a.api)).transpose()?;
             let catalog = Catalog::read(&root, project.as_deref())?;
-            extract::discover(h, c, a.days, api.as_ref(), &catalog, &mut s, save)?;
+            if a.pending_only {
+                extract::reanalyze(
+                    engine
+                        .as_deref()
+                        .context("pending review requires a model")?,
+                    &catalog,
+                    &mut s,
+                )?;
+                save(&s)?;
+            } else {
+                extract::discover(h, c, a.days, engine.as_deref(), &catalog, &mut s, save)?;
+            }
             println!(
                 "{} pending; buddy learn review",
                 s.proposals

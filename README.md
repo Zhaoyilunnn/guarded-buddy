@@ -18,7 +18,11 @@ buddy wr run       # collect the last 7 days, then summarize in the background
 
 First machine? [Capture your skills and create a private profile](docs/agent-home.md).
 
-`buddy wr run` uses `claude` by default. Choose another CLI or an OpenAI-compatible
+`buddy learn` and `buddy wr run` share the `[llm]` configuration and default to
+Codex CLI. Learning can send redacted conversation and policy excerpts to
+the model. Run `buddy learn --offline` for local rule matching or
+`buddy learn --pending-only` to analyze saved candidates without scanning history.
+Choose another CLI or an OpenAI-compatible
 API in [`~/.config/buddy/config.toml`](docs/configuration.md).
 To inspect the Markdown before sending it to a model, run `buddy wr collect` first,
 then `buddy wr report`.

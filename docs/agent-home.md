@@ -233,11 +233,16 @@ access. Review and commit new objects and the lockfile together.
 
 ## Learning
 
-Start offline. Discovery reads live sources and the configured archive for the
-last 30 calendar days by default. Only acceptance changes a target.
+By default, discovery analyzes the last 30 calendar days from live
+sources and the sync archive using the same `[llm]` backend as weekly reports.
+The default Codex CLI uses your login and normally sends data to a cloud model.
+For a first run, use a short date range. Use `--offline` to keep all
+processing local. Discovery only produces review candidates.
 
 ```sh
-buddy learn --days 30
+buddy learn --days 1
+buddy learn --offline
+buddy learn --pending-only
 buddy learn review
 buddy learn review ID
 buddy learn evidence ID
@@ -281,40 +286,50 @@ clients immediately.
   AGENTS.md or, for model-proposed facts, BUDDY-MEMORY.md. Review the
   absolute project directory before acceptance. Buddy does not commit files.
 - Keep `~/.local/state/buddy/learn.json` private. It contains processed IDs,
-  decisions, context excerpts and rollback records. Older proposals keep
-  their IDs. Edit legacy proposals before accepting them. Earlier decisions
-  have no rollback records. The new API prompt can revisit older messages.
+  decisions, context excerpts and rollback records.
 
-### Optional model analysis
+### Model selection and data handling
 
-Configure a trusted OpenAI-compatible endpoint in
-`~/.config/buddy/config.toml`. Start with a small date range.
-
-```toml
-[llm]
-api_base_url = "https://example.org/v1"
-api_model = "your-model"
-api_key_env = "BUDDY_API_KEY"
-timeout_secs = 120
-```
+`buddy learn` uses `llm.backend`, `llm.cli_name`, `llm.cli_cmd`, API settings
+and `llm.timeout_secs` from [configuration](configuration.md). No separate
+API key is needed for a signed-in Codex CLI. The built-in Codex learning
+preset runs `codex exec` with an ephemeral session, read-only sandbox,
+subagents disabled and a JSON schema. It skips the Codex user config for
+these calls while retaining login credentials. Buddy passes the prompt
+via stdin in a temporary directory and creates no weekly report agent log.
+Other CLI presets and custom commands use their own permissions. Choose a
+trusted provider and CLI. Custom commands receive stdin and must return a
+JSON object matching [the response schema](../src/learning/suggestions.schema.json).
 
 ```sh
-buddy learn --api --days 7
-buddy learn --api --project "$PWD" --days 7
+buddy learn                             # configured model, 30 days
+buddy learn --days 7                    # configured model, 7 days
+buddy learn --offline --days 7          # local rules only
+buddy learn --api --days 7              # override the backend for this run
+buddy learn --project "$PWD" --days 7   # separate project scope
+buddy learn --pending-only              # saved windows, no archive scan
 ```
+
+`--pending-only` reanalyzes unedited pending candidates in the chosen scope
+using saved context. It excludes manually edited candidates and past decisions.
+Superseded entries appear in `buddy learn log`. A failed request leaves the
+pending queue intact. This option cannot be combined with `--offline` or
+`--days`. Review, evidence, diff, edit, accept, reject, log and rollback
+operate without a model.
 
 Each request includes up to 12 user messages (1,200 characters each),
 preceding and following turns and follow-up feedback (400 characters each).
 The model also sees pseudonymous session IDs, excerpts of scope-specific
 instructions and Buddy skill entry points (16,000 characters total), external
 skill names and up to 64 candidate or decision summaries. Secret filtering
-is heuristic. Never use this option with a provider that should not see
-those materials. The model receives no tools.
+is heuristic. Use `--offline` when the provider should not receive
+these materials.
 
 The model can relate corrections or approvals to surrounding replies,
 propose a replacement for an existing rule, suggest a workflow or attach
 evidence to a previous proposal. Each completed batch is checkpointed.
-Local and API scans track processed messages separately.
+Offline and model scans track processed messages separately. CLI and API
+scans share checkpoints.
 
 ### Recall
 

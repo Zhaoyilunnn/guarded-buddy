@@ -1,6 +1,6 @@
 # Configuration
 
-Example `~/.config/buddy/config.toml`. All sections are optional. This example switches the default CLI from `claude` to `codex` and enables sync and email.
+Example `~/.config/buddy/config.toml`. All sections are optional. This example uses the default Codex CLI and enables sync and email.
 
 ```toml
 out_dir = "out"
@@ -39,5 +39,22 @@ path = "/path/to/cloud/buddy/home"
 
 Without `profile.path` the local default is `~/.agents/buddy`.
 `buddy init` reads `BUDDY_REPO` for an initial clone when `--from` is absent.
-`buddy learn --api` requires explicit `llm.api_base_url`, `llm.api_key_env` and
-`llm.api_model` even if weekly reports use the CLI.
+`buddy learn` and weekly reports share the `[llm]` settings. A configured
+`cli_cmd` takes precedence over a CLI preset. Learning uses its own prompt
+and does not use report templates or mail options. The built-in Codex
+learning preset uses the existing login. Use `buddy learn --offline` for
+local discovery without a model. See [learning](agent-home.md#learning)
+for the data sent to the selected provider.
+
+`buddy learn --api` selects the API for one run. To make it the default
+for both workflows, replace the example `[llm]` section with the following
+and set the named environment variable.
+
+```toml
+[llm]
+backend = "api"
+api_base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+api_model = "gpt-4o-mini"
+timeout_secs = 600
+```
