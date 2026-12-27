@@ -166,6 +166,26 @@ to clone garrytan/gstack and execute its Claude setup script. The script may
 install dependencies and change client configuration. Existing checkouts
 are preserved. Repair incomplete installations with upstream tooling.
 
+## Duplicate installations
+
+Run `buddy doctor` or `buddy init --check` to compare installed skills by
+directory name across `.agents/skills`, `.claude/skills`, `.codex/skills`,
+`.cursor/skills`, `.gemini/skills` and `.gemini/config/skills`. The check
+uses the selected target home, including `init --check --target DIR`.
+Source checkouts such as chezmoi are only considered during import or capture.
+
+Links to the same directory count as one installation. Independent copies
+with matching paths and file bytes produce a warning. Different contents
+or an unsafe comparison fail the check. The comparison uses the snapshot
+exclusions and size limit, rejects nested links, and prints paths without
+printing file contents. Snapshot imports still apply secret checks.
+
+Capture reports duplicate Skills CLI installations even when a registration
+already owns the name. These diagnostics do not change registration ownership
+or remove files. Review both directories, preserve local edits, and move
+obsolete copies outside the scanned roots. Run `buddy init --check` again
+and restart affected clients to refresh their skill lists.
+
 ## Global Skills CLI installations
 
 Use Skills CLI to install and update global skills. Run capture after
@@ -179,8 +199,9 @@ buddy capture --npx --write
 
 The `--npx` flag reads the current user's global `~/.agents/.skill-lock.json`
 and checks for `~/.agents/skills/<name>/SKILL.md`. It skips unregistered
-directories and missing installations. It never scans other agent roots,
-captures instructions, or creates snapshots. Use `--skill NAME` to select
+directories and missing installations. It checks other installed skill
+directories for same-name copies, but only writes registrations. Use
+`--skill NAME` to select
 one registration. The flag conflicts with `--from`, `--only`, and
 `--instructions`. Plain capture also records remote sources.
 

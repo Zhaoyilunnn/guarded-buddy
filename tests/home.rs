@@ -675,3 +675,128 @@ fn default_learning_uses_model_without_rule_prefix_and_checkpoints() {
     }
     assert_eq!(fs::read_to_string(h.join("calls")).unwrap(), "ran\n");
 }
+
+#[test]
+fn duplicate_skills_check_aliases_copies_and_cli_owned_conflicts() {
+    let tmp = tempdir().unwrap();
+    let h = tmp.path();
+    new(h);
+    write(
+        h,
+        ".agents/.skill-lock.json",
+        r#"{"skills":{"demo":{"sourceType":"github","source":"org/demo"}}}"#,
+    );
+    write(h, ".agents/skills/demo/SKILL.md", "same");
+    write(h, ".agents/skills/demo/scripts/run", "new");
+    fs::create_dir_all(h.join(".claude/skills")).unwrap();
+    std::os::unix::fs::symlink("../../.agents/skills/demo", h.join(".claude/skills/demo")).unwrap();
+    buddy(h)
+        .args(["capture", "--npx", "--write"])
+        .assert()
+        .success();
+    buddy(h)
+        .args(["init", "--check"])
+        .assert()
+        .success()
+        .stderr("");
+    buddy(h)
+        .arg("doctor")
+        .assert()
+        .success()
+        .stdout(contains("PASS  Skill copies"));
+
+    write(h, ".codex/skills/demo/SKILL.md", "same");
+    write(h, ".codex/skills/demo/scripts/run", "new");
+    write(h, ".codex/skills/demo/__pycache__/cache", "ignored");
+    buddy(h)
+        .arg("doctor")
+        .assert()
+        .success()
+        .stdout(contains("WARN  Skill copies: identical copy demo"));
+    buddy(h)
+        .args(["init", "--check"])
+        .assert()
+        .success()
+        .stderr(contains("identical copy demo"));
+
+    write(h, ".codex/skills/demo/scripts/run", "old");
+    buddy(h)
+        .arg("doctor")
+        .assert()
+        .failure()
+        .stdout(contains("FAIL  Skill copies: conflicting copies demo"))
+        .stdout(contains(".agents/skills/demo"))
+        .stdout(contains(".codex/skills/demo"));
+    buddy(h)
+        .args(["init", "--check"])
+        .assert()
+        .failure()
+        .stderr(contains("conflicting copies demo"));
+    buddy(h)
+        .args(["capture", "--only", "--from"])
+        .arg(h.join(".codex/skills/demo"))
+        .args(["--skill", "demo"])
+        .assert()
+        .success()
+        .stderr(contains("conflicting copies demo"));
+    buddy(h)
+        .args(["capture", "--npx"])
+        .assert()
+        .success()
+        .stderr(contains("conflicting copies demo"));
+    assert_eq!(
+        fs::read_to_string(h.join(".codex/skills/demo/scripts/run")).unwrap(),
+        "old"
+    );
+    assert!(
+        fs::read_to_string(h.join(".agents/buddy/buddy-lock.toml"))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn duplicate_skills_use_the_target_and_do_not_follow_nested_links() {
+    let tmp = tempdir().unwrap();
+    let h = tmp.path();
+    new(h);
+    let target = tempdir().unwrap();
+    let d = target.path();
+    write(d, ".cursor/skills/local/SKILL.md", "same");
+    write(d, ".gemini/config/skills/local/SKILL.md", "same");
+    std::os::unix::fs::symlink(d, d.join(".cursor/skills/local/escape")).unwrap();
+    buddy(h).args(["init", "--check"]).assert().success();
+    buddy(h)
+        .args(["init", "--check", "--target"])
+        .arg(d)
+        .assert()
+        .failure()
+        .stderr(contains("cannot compare copies local"));
+    buddy(d)
+        .arg("doctor")
+        .assert()
+        .failure()
+        .stdout(contains("cannot compare copies local"));
+}
+
+#[test]
+fn duplicate_skills_compare_locally_but_keep_snapshot_checks() {
+    let tmp = tempdir().unwrap();
+    let h = tmp.path();
+    new(h);
+    let example = "Bearer sample-token-for-test";
+    write(h, ".agents/skills/sample/SKILL.md", example);
+    write(h, ".gemini/skills/sample/SKILL.md", example);
+    let output = buddy(h)
+        .arg("doctor")
+        .assert()
+        .success()
+        .stdout(contains("identical copy sample"));
+    assert!(!String::from_utf8_lossy(&output.get_output().stdout).contains(example));
+    buddy(h)
+        .args(["capture", "--write"])
+        .assert()
+        .failure()
+        .stderr(contains("possible secret detected"));
+    assert!(!h.join(".agents/buddy/store").exists());
+}

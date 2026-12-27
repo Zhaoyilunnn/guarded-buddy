@@ -160,6 +160,29 @@ pub fn check(home: &Path) -> Report {
             ),
         }
     }
+    match crate::home::skill_copies::installed(home, |_| true) {
+        Ok(findings) if findings.is_empty() => {
+            report.add(Status::Pass, "Skill copies", "No duplicate installations")
+        }
+        Ok(findings) => {
+            for finding in findings {
+                report.add(
+                    if finding.conflict {
+                        Status::Fail
+                    } else {
+                        Status::Warn
+                    },
+                    "Skill copies",
+                    finding.message,
+                );
+            }
+        }
+        Err(_) => report.add(
+            Status::Fail,
+            "Skill copies",
+            "Cannot scan installed skill directories. Check permissions.",
+        ),
+    }
     inspect(&mut report, home, &config);
     report
 }

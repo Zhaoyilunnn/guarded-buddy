@@ -10,6 +10,8 @@ use std::{
     process::Command,
 };
 use walkdir::WalkDir;
+#[path = "skill_copies.rs"]
+pub(crate) mod skill_copies;
 #[path = "skills_cli.rs"]
 mod skills_cli;
 
@@ -24,7 +26,7 @@ pub struct Init {
     /// Create an empty profile without network access
     #[arg(long, conflicts_with = "check")]
     new: bool,
-    /// Verify the profile and native entries without writing
+    /// Verify the profile, native entries and duplicate skill directories without writing
     #[arg(long)]
     check: bool,
     /// Use another agent home, e.g. a mounted Windows user directory
@@ -231,9 +233,31 @@ fn executable(path: &Path) -> Result<bool> {
         Ok(false)
     }
 }
+/// Only snapshot operations export bytes or publish a digest. Validate every file
+/// before it can leave the source directory.
+pub(crate) fn snapshot(src: &Path, dest: Option<&Path>) -> Result<String> {
+    skill_digest(src, |path, rel, bytes| {
+        clean(bytes).with_context(|| rel.display().to_string())?;
+        if let Some(d) = dest {
+            let out = d.join(rel);
+            fs::create_dir_all(out.parent().unwrap())?;
+            fs::write(&out, bytes)?;
+            #[cfg(unix)]
+            if executable(path)? {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(out, fs::Permissions::from_mode(0o755))?;
+            }
+        }
+        Ok(())
+    })
+}
+
 /// Hash paths, boundaries and contents in deterministic order. Nested links
 /// are never followed: they can escape a checkout or depend on another package.
-pub(crate) fn snapshot(src: &Path, dest: Option<&Path>) -> Result<String> {
+fn skill_digest(
+    src: &Path,
+    mut visit: impl FnMut(&Path, &Path, &[u8]) -> Result<()>,
+) -> Result<String> {
     let src = src.canonicalize()?;
     ensure!(src.join("SKILL.md").is_file(), "missing SKILL.md");
     let mut hash = Sha256::new();
@@ -275,21 +299,11 @@ pub(crate) fn snapshot(src: &Path, dest: Option<&Path>) -> Result<String> {
         total += f.metadata()?.len();
         ensure!(total <= 64 * 1024 * 1024, "skill exceeds 64 MiB");
         let b = fs::read(f.path())?;
-        clean(&b).with_context(|| key.clone())?;
+        visit(f.path(), rel, &b)?;
         hash.update((key.len() as u64).to_be_bytes());
         hash.update(key);
         hash.update((b.len() as u64).to_be_bytes());
         hash.update(&b);
-        if let Some(d) = dest {
-            let out = d.join(rel);
-            fs::create_dir_all(out.parent().unwrap())?;
-            fs::write(&out, b)?;
-            #[cfg(unix)]
-            if executable(f.path())? {
-                use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(out, fs::Permissions::from_mode(0o755))?;
-            }
-        }
     }
     Ok(format!("{:x}", hash.finalize()))
 }
@@ -439,24 +453,16 @@ pub(crate) fn undo_learned(p: &Path, name: &str, hash: &str, old: Option<Entry>)
     publish_lock(p, name, &previous, &pins)
 }
 
-const ROOTS: [&str; 8] = [
-    ".agents/skills",
-    ".claude/skills",
-    ".codex/skills",
-    ".cursor/skills",
-    ".gemini/skills",
-    ".gemini/config/skills",
-    ".local/share/chezmoi/dot_codex/skills",
-    "dot_codex/skills",
-];
+const SOURCE_ROOTS: [&str; 2] = [".local/share/chezmoi/dot_codex/skills", "dot_codex/skills"];
 fn candidates(base: &Path) -> Result<Vec<(PathBuf, String)>> {
     let mut dirs = vec![];
     ensure!(base.is_dir(), "missing {}", base.display());
     if base.join("SKILL.md").is_file() {
         return Ok(vec![(base.to_owned(), "local".into())]);
     }
-    let mut roots: Vec<_> = ROOTS
+    let mut roots: Vec<_> = skill_copies::NATIVE
         .iter()
+        .chain(&SOURCE_ROOTS)
         .map(|r| base.join(r))
         .filter(|r| r.is_dir())
         .collect();
@@ -516,10 +522,15 @@ pub fn capture(h: &Path, a: Capture) -> Result<()> {
                 a.skill.is_none() || installed > 0,
                 "no matching Skills CLI installation"
             );
+            let findings = skill_copies::installed(h, |name| {
+                external.contains_key(name) && a.skill.as_deref().is_none_or(|n| n == name)
+            })?;
+            skill_copies::report(findings);
             println!("{installed} installed Skills CLI skills, {changed} new or changed sources");
             return Ok(());
         }
     }
+    let mut cli_copies = skill_copies::Copies::default();
     let mut bundles = BTreeSet::new();
     let mut groups = BTreeMap::<String, BTreeMap<String, (PathBuf, String)>>::new();
     let mut seen = BTreeSet::new();
@@ -531,9 +542,16 @@ pub fn capture(h: &Path, a: Capture) -> Result<()> {
             if a.skill.as_ref().is_some_and(|n| n != &name) {
                 continue;
             }
-            seen.insert(name.clone());
+            let first = seen.insert(name.clone());
             if external.contains_key(&name) {
-                if a.skill.is_some() {
+                if first && a.only {
+                    let installed = h.join(".agents/skills").join(&name);
+                    if installed.join("SKILL.md").is_file() {
+                        cli_copies.add(&name, installed);
+                    }
+                }
+                cli_copies.add(&name, path);
+                if first && a.skill.is_some() {
                     println!("{name} is managed by npx skills");
                 }
                 continue;
@@ -579,6 +597,7 @@ pub fn capture(h: &Path, a: Capture) -> Result<()> {
             }
         }
     }
+    skill_copies::report(cli_copies.compare());
     for checkout in bundles {
         let rev = revision(&checkout)?;
         println!(
@@ -855,6 +874,10 @@ pub fn init(h: &Path, a: Init) -> Result<()> {
         atomic(&crate::config::Config::default_path(h), text.as_bytes())?;
     }
     let target = a.target.as_deref().unwrap_or(h);
+    let mut issues = 0;
+    if a.check {
+        issues += skill_copies::report(skill_copies::installed(target, |_| true)?);
+    }
     skills_cli::restore(
         target,
         &skills_cli::profile(&p)?,
@@ -883,7 +906,6 @@ pub fn init(h: &Path, a: Init) -> Result<()> {
             _ => {}
         }
     }
-    let mut issues = 0;
     if p.join("gstack.rev").exists()
         && dirs.contains(".claude/skills")
         && let Err(err) = gstack(target, &p, a.setup_gstack)
