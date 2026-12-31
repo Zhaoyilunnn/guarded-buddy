@@ -1,6 +1,6 @@
 # `buddy sync` behavior
 
-`buddy sync` incrementally copies supported raw AI conversation histories from the current device into a user-selected local directory. To make the archive available across devices, place that directory inside any folder managed by an external synchronization product, such as a cloud-drive client. buddy only performs local filesystem operations and does not depend on or call any synchronization-provider API.
+`buddy sync` incrementally copies supported AI conversation histories and Codex memory documents from the current device into a user-selected local directory. To make the archive available across devices, place that directory inside any folder managed by an external synchronization product, such as a cloud-drive client. buddy only performs local filesystem operations and does not depend on or call any synchronization-provider API.
 
 ## Configuration and usage
 
@@ -23,15 +23,23 @@ buddy sync --agents codex,claude
 
 ## Synced content
 
-buddy does not copy the entire HOME directory. It copies only records supported by the current parsers:
+buddy does not copy the entire HOME directory. It archives the following files.
 
 | Source | Synced content |
 | --- | --- |
 | ChatGPT web | Written directly by the browser receiver; not scanned or migrated by `buddy sync` |
-| Codex | JSONL files under `.codex/sessions` |
+| Codex | JSONL files under `.codex/sessions` and Markdown documents under `.codex/memories` and `.codex/memories_v2` |
 | Cursor | JSONL files under `agent-transcripts` in `.cursor/projects` |
 | Claude | JSONL files under `.claude/projects` |
 | Gemini | Classic session JSON, `.project_root`, Antigravity transcripts, and `history.jsonl` |
+
+Default sync and `--agents codex` archive non-hidden `.md` files recursively under
+`devices/<device>/home/.codex/{memories,memories_v2}/`. Symlinks, hidden state
+and databases are excluded. Each Codex installation maintains its own memory.
+Search archived summaries across devices for leads, then verify decisions against
+the original sessions. Deleted memories may remain in the archive. Weekly reports
+use conversation messages only. A configured `wr run` also archives memories
+during its usual sync step.
 
 Coding history is namespaced by device. ChatGPT keeps one latest complete file
 per account/conversation in `chatgpt/<account>/YYYY/MM/DD/<conversation-id>.json` instead.
@@ -82,7 +90,7 @@ With a complete `[sync]` configuration:
 The archive and current HOME can contain copies of the same session. Collection deduplicates coding histories by agent, session ID, project, and message content.
 ChatGPT web histories select the newest complete snapshot per account and conversation
 before reading the current branch and filtering message dates. See [ChatGPT sync](chatgpt-sync.md).
-`buddy sync` archives coding histories only; it does not contact ChatGPT or trigger the extension.
+`buddy sync` archives coding histories and Codex memories. It does not contact ChatGPT or trigger the extension.
 
 ## Sequence diagram
 
@@ -97,10 +105,10 @@ sequenceDiagram
     participant LLM as AI CLI / API
 
     User->>Buddy: buddy sync
-    Buddy->>Local: Scan supported raw history files
+    Buddy->>Local: Scan chats and Codex memories
     Buddy->>Archive: Read the device manifest
     Buddy->>Local: Compute content digests
-    Buddy->>Archive: Update coding history files
+    Buddy->>Archive: Update chats and Codex memories
     Buddy->>Archive: Atomically update the manifest
     Archive-->>Provider: External product replicates the folder
     Buddy-->>User: Print created / updated / skipped / failed

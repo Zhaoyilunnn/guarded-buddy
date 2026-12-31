@@ -33,7 +33,7 @@ then `buddy wr report`.
 | [`buddy init` / `update`](docs/agent-home.md) | Restore a profile, run Skills CLI with `init --setup-skills`, or change a snapshot pin. |
 | [`buddy learn` / `recall`](docs/agent-home.md#learning) | Review, edit and roll back instruction and skill patches, or search local knowledge. |
 | [`buddy wr`](docs/wr-run.md) | Collect, summarize, or mail a report via mutt. |
-| [`buddy sync`](docs/buddy-sync.md) | Copy new and changed chats to a per-device archive. Never propagate deletions. |
+| [`buddy sync`](docs/buddy-sync.md) | Archive changed chats and Codex memory documents per device. Never propagate deletions. |
 | [`buddy web serve`](docs/chatgpt-sync.md) | Receive chats saved manually from the [ChatGPT extension](extension/chatgpt). |
 | [`buddy doctor`](docs/doctor.md) | Check configuration without network requests or file changes. |
 | `buddy completions bash` | Print shell completions for Bash, Zsh (`zsh`), or Fish (`fish`). |

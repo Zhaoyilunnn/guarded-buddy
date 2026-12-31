@@ -82,7 +82,7 @@ sequenceDiagram
 
 - The default interval is seven local calendar days including today. Explicit
   `--from` and `--to` override it; otherwise `--days` overrides `[wr].days`.
-- Sync handles raw file changes independently of the report date range. An
+- Sync handles chat and Codex memory file changes independently of the report date range. An
   external sync product replicates the archive; buddy does not wait for cloud
   uploads or downloads to complete.
 - Session identity is `(agent, session ID, project)`. Message deduplication uses

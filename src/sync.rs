@@ -173,9 +173,13 @@ fn absolute(path: &Path) -> PathBuf {
     }
 }
 
-fn history_roots(home: &Path) -> [PathBuf; 5] {
+const CODEX_MEMORIES: [&str; 2] = [".codex/memories", ".codex/memories_v2"];
+
+fn history_roots(home: &Path) -> [PathBuf; 7] {
     [
         home.join(".codex/sessions"),
+        home.join(CODEX_MEMORIES[0]),
+        home.join(CODEX_MEMORIES[1]),
         home.join(".cursor/projects"),
         home.join(".claude/projects"),
         home.join(".gemini"),
@@ -190,6 +194,21 @@ fn history_files(home: &Path, selected: Option<&[AgentKind]>) -> Vec<PathBuf> {
         collect_matching(&home.join(".codex/sessions"), &mut files, |p| {
             extension(p, "jsonl")
         });
+        for dir in CODEX_MEMORIES {
+            let root = home.join(dir);
+            if root.is_symlink() {
+                continue;
+            }
+            // Archive readable memory documents, excluding internal Git and baseline state.
+            collect_matching(&root, &mut files, |path| {
+                extension(path, "md")
+                    && path.strip_prefix(&root).is_ok_and(|relative| {
+                        relative
+                            .components()
+                            .all(|part| !part.as_os_str().as_encoded_bytes().starts_with(b"."))
+                    })
+            });
+        }
     }
     if enabled(AgentKind::Cursor) {
         collect_matching(&home.join(".cursor/projects"), &mut files, |p| {
@@ -358,6 +377,49 @@ mod tests {
             device: "work-laptop".into(),
             home: home.to_path_buf(),
             agents: None,
+        }
+    }
+
+    #[test]
+    fn codex_memory_is_incremental_filtered_and_device_scoped() {
+        let home = tempfile::tempdir().unwrap();
+        let archive = tempfile::tempdir().unwrap();
+        let mut s = settings(home.path(), archive.path());
+        let summary = ".codex/memories_v2/rollout_summaries/session.md";
+        for path in [
+            summary,
+            ".codex/memories/MEMORY.md",
+            ".codex/memories_v2/.git/private.md",
+            ".codex/memories_v2/.codex-baseline/private.md",
+            ".codex/memories/cache.db",
+        ] {
+            let file = home.path().join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "first").unwrap();
+        }
+        s.agents = Some(vec![AgentKind::Cursor]);
+        assert_eq!(sync(&s).unwrap().scanned, 0);
+        s.agents = Some(vec![AgentKind::Codex]);
+        assert_eq!(sync(&s).unwrap().created, 2);
+        assert_eq!(sync(&s).unwrap().skipped, 2);
+        std::fs::write(home.path().join(summary), "second").unwrap();
+        s.agents = None;
+        assert_eq!(sync(&s).unwrap().updated, 1);
+        s.device = "other".into();
+        std::fs::write(home.path().join(summary), "other").unwrap();
+        assert_eq!(sync(&s).unwrap().created, 2);
+        for (device, expected) in [("work-laptop", "second"), ("other", "other")] {
+            let saved = archive
+                .path()
+                .join("devices")
+                .join(device)
+                .join("home")
+                .join(summary);
+            assert_eq!(std::fs::read_to_string(saved).unwrap(), expected);
+        }
+        for dir in CODEX_MEMORIES {
+            s.path = home.path().join(dir).join("archive");
+            assert!(matches!(sync(&s), Err(SyncError::UnsafeTarget(_))));
         }
     }
 

@@ -37,7 +37,7 @@ pub enum Command {
     Doctor,
     /// Receive ChatGPT conversations from the browser extension
     Web(WebArgs),
-    /// Incrementally archive local AI conversation history
+    /// Incrementally archive local AI conversations and Codex memory documents
     Sync(SyncArgs),
     /// Weekly report skill
     #[command(name = "wr", visible_alias = "weekly-report")]
