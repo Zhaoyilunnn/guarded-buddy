@@ -147,6 +147,21 @@ pub fn check(home: &Path) -> Report {
         path.display().to_string(),
     );
     if config.profile.path.is_some() || home.join(".agents/buddy").exists() {
+        match crate::home::root(home)
+            .and_then(|p| crate::tasks::run(home, &p, crate::tasks::Mode::Check))
+        {
+            Ok(0) => {}
+            Ok(n) => report.add(
+                Status::Pass,
+                "Scheduled tasks",
+                format!("{n} verified bundles. Run buddy tasks for timer state."),
+            ),
+            Err(_) => report.add(
+                Status::Fail,
+                "Scheduled tasks",
+                "Check task files with buddy init --check.",
+            ),
+        }
         match crate::home::health(home) {
             Ok(n) => report.add(
                 Status::Pass,

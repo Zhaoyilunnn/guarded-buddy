@@ -27,6 +27,16 @@ fn main() -> anyhow::Result<()> {
 
     match cli.command {
         Command::Doctor => unreachable!("doctor is dispatched before config loading"),
+        Command::Tasks {
+            take_over: Some(name),
+        } => buddy::tasks::take_over(&default_home, &name)?,
+        Command::Tasks { take_over: None } => {
+            buddy::tasks::run(
+                &default_home,
+                &buddy::home::root(&default_home)?,
+                buddy::tasks::Mode::List,
+            )?;
+        }
         Command::Init(a) => buddy::home::init(&default_home, a)?,
         Command::Import(a) => buddy::home::capture(&default_home, a)?,
         Command::Update(a) => buddy::home::update(&default_home, a)?,
@@ -52,8 +62,19 @@ fn main() -> anyhow::Result<()> {
             };
             // An alternate history home must never change the operator's installed skills.
             if !args.history && args.home.is_none() {
-                let skills = buddy::home::sync_skills(&default_home, args.dry_run, !archive)?;
-                if !skills {
+                let skills = buddy::home::sync_skills(&default_home, args.dry_run, !archive);
+                if !args.skills {
+                    let profile = buddy::home::root(&default_home)?;
+                    if profile.join("buddy.toml").is_file() {
+                        let mode = if args.dry_run {
+                            buddy::tasks::Mode::Preview
+                        } else {
+                            buddy::tasks::Mode::Sync
+                        };
+                        buddy::tasks::run(&default_home, &profile, mode)?;
+                    }
+                }
+                if !skills? {
                     println!("Skills skipped: no profile initialized");
                 }
             }

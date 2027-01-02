@@ -1,5 +1,5 @@
 {
-  "title": "buddy sync and wr run across devices",
+  "title": "History sync and wr run across devices",
   "participants": [
     {"id": "user", "label": "User", "actor": true},
     {"id": "buddy", "label": "buddy CLI"},
@@ -10,7 +10,7 @@
     {"id": "llm", "label": "AI CLI / API"}
   ],
   "messages": [
-    {"from": "user", "to": "buddy", "label": "buddy sync"},
+    {"from": "user", "to": "buddy", "label": "buddy sync --history"},
     {"from": "buddy", "to": "local", "label": "Scan chats and Codex memories"},
     {"from": "buddy", "to": "archive", "label": "Read the device manifest"},
     {"from": "buddy", "to": "local", "label": "Compute content digests"},
@@ -18,7 +18,7 @@
     {"from": "buddy", "to": "archive", "label": "Atomically update the manifest"},
     {"from": "archive", "to": "provider", "label": "External product replicates the folder", "async": true},
     {"from": "buddy", "to": "user", "label": "Print created / updated / skipped / failed", "return": true},
-    {"note": "With [sync] configured, wr run performs sync first; --no-sync skips it", "over": "buddy"},
+    {"note": "With [sync] configured, wr run archives history first; --no-sync skips it", "over": "buddy"},
     {"from": "user", "to": "buddy", "label": "buddy wr run"},
     {"from": "buddy", "to": "collect", "label": "Read HOME, device archives, and shared ChatGPT files"},
     {"from": "collect", "to": "collect", "label": "Read latest ChatGPT conversations; deduplicate coding messages"},

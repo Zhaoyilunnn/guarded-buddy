@@ -86,7 +86,7 @@ pub(crate) struct Entry {
     source: String,
 }
 type Lock = BTreeMap<String, Entry>;
-pub(crate) fn root(h: &Path) -> Result<PathBuf> {
+pub fn root(h: &Path) -> Result<PathBuf> {
     use crate::config::Config;
     let c = Config::load(&Config::default_path(h))?;
     Ok(c.profile.path.unwrap_or_else(|| h.join(".agents/buddy")))
@@ -875,6 +875,14 @@ pub fn init(h: &Path, a: Init) -> Result<()> {
     let (s, l) = validate(&p)?;
     if let Some(text) = change {
         atomic(&crate::config::Config::default_path(h), text.as_bytes())?;
+    }
+    if a.target.is_none() {
+        let mode = if a.check {
+            crate::tasks::Mode::Check
+        } else {
+            crate::tasks::Mode::Init
+        };
+        crate::tasks::run(h, &p, mode)?;
     }
     let target = a.target.as_deref().unwrap_or(h);
     let mut issues = 0;

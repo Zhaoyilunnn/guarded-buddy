@@ -15,5 +15,6 @@ pub mod report;
 pub mod secrets;
 pub mod sources;
 pub mod sync;
+pub mod tasks;
 pub mod template;
 pub mod web;

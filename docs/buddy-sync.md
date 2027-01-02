@@ -6,11 +6,17 @@ Wait for replication before switching devices. Buddy does not contact the
 provider or push Git repositories.
 
 ```sh
-buddy sync --dry-run  # preview both operations without writes or installers
-buddy sync            # reconcile skills and archive history
+buddy sync --dry-run  # preview all changes without writes or installers
+buddy sync            # sync skills and tasks, archive history
 buddy sync --skills   # skills only
 buddy sync --history  # archive only
 ```
+
+## Scheduled tasks
+
+Default sync includes [registered systemd user tasks](tasks.md). Only the
+owner publishes definitions, selected records and timer results. Other
+devices restore standby files. Neither `--skills` nor `--history` changes tasks.
 
 ## Skills
 
@@ -138,7 +144,7 @@ ChatGPT web histories select the newest complete snapshot per account and conver
 before reading the current branch and filtering message dates. See [ChatGPT sync](chatgpt-sync.md).
 `buddy sync` archives coding histories and Codex memories. It does not contact ChatGPT or trigger the extension.
 
-## Sequence diagram
+## History sequence diagram
 
 ```mermaid
 sequenceDiagram
@@ -150,7 +156,7 @@ sequenceDiagram
     participant Collect as Weekly report collector
     participant LLM as AI CLI / API
 
-    User->>Buddy: buddy sync
+    User->>Buddy: buddy sync --history
     Buddy->>Local: Scan chats and Codex memories
     Buddy->>Archive: Read the device manifest
     Buddy->>Local: Compute content digests
@@ -159,7 +165,7 @@ sequenceDiagram
     Archive-->>Provider: External product replicates the folder
     Buddy-->>User: Print created / updated / skipped / failed
 
-    Note over Buddy: With [sync] configured, wr run performs sync first
+    Note over Buddy: With [sync] configured, wr run archives history first
     User->>Buddy: buddy wr run
     Buddy->>Collect: Read HOME, device archives, and shared ChatGPT files
     Collect->>Collect: Read latest ChatGPT conversations; deduplicate coding messages

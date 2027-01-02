@@ -31,11 +31,17 @@ pub enum Command {
     Learn(crate::learning::Learn),
     /// Search the profile and optionally conversation history
     Recall(crate::learning::Recall),
+    /// Show registered user timers, execution devices and last results
+    Tasks {
+        /// Transfer a stopped task to this device without starting timers
+        #[arg(long, value_name = "NAME")]
+        take_over: Option<String>,
+    },
     /// Diagnose configured features without network requests or file changes
     Doctor,
     /// Receive ChatGPT conversations from the browser extension
     Web(WebArgs),
-    /// Sync skills and archive local conversations and Codex memories
+    /// Sync tasks and skills and archive local conversations and Codex memories
     Sync(SyncArgs),
     /// Weekly report skill
     #[command(name = "wr", visible_alias = "weekly-report")]

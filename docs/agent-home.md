@@ -1,6 +1,6 @@
 # Agent home
 
-A private folder holds reviewed skill snapshots and optional instructions.
+A private folder holds reviewed skill snapshots, [registered user tasks](tasks.md) and optional instructions.
 Your file sync provider replicates it. Git is optional. Keep it separate from the application and raw archive.
 Only restore repositories you trust. Skills can include programs and instructions
 that agents may execute.
@@ -13,7 +13,7 @@ keep the conversation archive separate from the agent profile.
 ```text
 DIR/
 ├── history/    devices/ and chatgpt/
-└── home/       buddy.toml, buddy-lock.toml, store/, optional skills-cli.toml and AGENTS.md
+└── home/       buddy.toml, buddy-lock.toml, store/, optional tasks/, skills-cli.toml and AGENTS.md
 ```
 
 When DIR already contains `buddy-history/` or `buddy-home/`, buddy uses those

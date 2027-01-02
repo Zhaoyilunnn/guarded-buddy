@@ -1,5 +1,5 @@
 <mxfile>
-  <diagram id="seqlayout" name="buddy sync and wr run across devices">
+  <diagram id="seqlayout" name="History sync and wr run across devices">
     <mxGraphModel dx="800" dy="600" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="850" pageHeight="1100" math="0" shadow="0">
       <root>
         <mxCell id="0"/>
@@ -46,7 +46,7 @@
         <mxCell id="act6" value="" style="html=1;points=[];perimeter=orthogonalPerimeter;outlineConnect=0;fillColor=#ffffff;" vertex="1" parent="provider">
           <mxGeometry x="45" y="390" width="10" height="530" as="geometry"/>
         </mxCell>
-        <mxCell id="m0" value="buddy sync" style="html=1;verticalAlign=bottom;endArrow=block;curved=0;rounded=0;exitX=0.5;exitY=0.0938;entryX=0;entryY=0.0;" edge="1" parent="1" source="user" target="act0">
+        <mxCell id="m0" value="buddy sync --history" style="html=1;verticalAlign=bottom;endArrow=block;curved=0;rounded=0;exitX=0.5;exitY=0.0938;entryX=0;entryY=0.0;" edge="1" parent="1" source="user" target="act0">
           <mxGeometry relative="1" as="geometry"/>
         </mxCell>
         <mxCell id="m1" value="Scan chats and Codex memories" style="html=1;verticalAlign=bottom;endArrow=block;curved=0;rounded=0;exitX=1;exitY=0.1429;entryX=0;entryY=0.0;" edge="1" parent="1" source="act0" target="act4">
@@ -70,7 +70,7 @@
         <mxCell id="m7" value="Print created / updated / skipped / failed" style="html=1;verticalAlign=bottom;endArrow=open;dashed=1;curved=0;rounded=0;strokeColor=#999999;fontColor=#999999;exitX=0;exitY=1.0;entryX=0.5;entryY=0.4583;" edge="1" parent="1" source="act0" target="user">
           <mxGeometry relative="1" as="geometry"/>
         </mxCell>
-        <mxCell id="note8" value="With [sync] configured, wr run performs sync first; --no-sync skips it" style="shape=note;whiteSpace=wrap;html=1;size=14;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+        <mxCell id="note8" value="With [sync] configured, wr run archives history first; --no-sync skips it" style="shape=note;whiteSpace=wrap;html=1;size=14;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
           <mxGeometry x="360" y="510" width="190" height="40" as="geometry"/>
         </mxCell>
         <mxCell id="m9" value="buddy wr run" style="html=1;verticalAlign=bottom;endArrow=block;curved=0;rounded=0;exitX=0.5;exitY=0.5729;entryX=0;entryY=0.0;" edge="1" parent="1" source="user" target="act3">

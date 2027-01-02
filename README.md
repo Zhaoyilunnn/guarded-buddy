@@ -7,13 +7,15 @@ history  →  buddy wr     →  report.md
 history  →  buddy learn  →  review patch  →  profile or project
 profile  →  buddy init   →  local agents
 profile  ↔  buddy sync   ↔  local skills
+profile  ←  buddy sync   ←  registered user timers
+profile  →  buddy init   →  standby task files
 archive  ←  buddy sync   ←  local chats and Codex memories
 ```
 
 ```sh
 cargo install --path .
 buddy init --path "$HOME/Cloud/buddy"  # add --new on the first machine
-buddy sync --dry-run  # review skills, installation sources and history counts
+buddy sync --dry-run  # review skills, tasks and history counts
 buddy sync         # repeat on each machine after the shared folder settles
 buddy doctor       # read-only checks
 buddy wr sources   # inspect inputs
@@ -37,7 +39,8 @@ then `buddy wr report`.
 | [`buddy init` / `update`](docs/agent-home.md) | Restore a profile, run Skills CLI with `init --setup-skills`, or change a snapshot pin. |
 | [`buddy learn` / `recall`](docs/agent-home.md#learning) | Review, edit and roll back instruction and skill patches, or search local knowledge. |
 | [`buddy wr`](docs/wr-run.md) | Collect, summarize, or mail a report via mutt. |
-| [`buddy sync`](docs/buddy-sync.md) | Reconcile skills and archive chats and Codex memories. Missing registrations can run npx. Deletions never propagate. |
+| [`buddy sync`](docs/buddy-sync.md) | Reconcile skills, sync registered tasks and archive chats and Codex memories. Missing registrations can run npx. Deletions never propagate. |
+| [`buddy tasks`](docs/tasks.md) | Inspect registered timers, ownership, receipts and last results. |
 | [`buddy web serve`](docs/chatgpt-sync.md) | Receive chats saved manually from the [ChatGPT extension](extension/chatgpt). |
 | [`buddy doctor`](docs/doctor.md) | Check configuration without network requests or file changes. |
 | `buddy completions bash` | Print shell completions for Bash, Zsh (`zsh`), or Fish (`fish`). |

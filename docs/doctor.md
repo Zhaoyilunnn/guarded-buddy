@@ -41,3 +41,6 @@ copies warn. Conflicting copies or comparison failures return a failing status.
 When a shared or local profile exists, doctor validates its agent list, lockfile and
 skill snapshot contents. Run `buddy init --check` to inspect deployed paths
 and the optional gstack checkout. See [Agent home](agent-home.md).
+
+Registered [user tasks](tasks.md) are checked for missing or conflicting files.
+Use `buddy tasks` to inspect live or saved systemd results and local prerequisites.
