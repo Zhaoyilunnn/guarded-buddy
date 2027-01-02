@@ -28,14 +28,36 @@ fn main() -> anyhow::Result<()> {
     match cli.command {
         Command::Doctor => unreachable!("doctor is dispatched before config loading"),
         Command::Init(a) => buddy::home::init(&default_home, a)?,
-        Command::Import(a) | Command::Capture(a) => buddy::home::capture(&default_home, a)?,
+        Command::Import(a) => buddy::home::capture(&default_home, a)?,
         Command::Update(a) => buddy::home::update(&default_home, a)?,
         Command::Learn(a) => buddy::learning::learn(&default_home, &config, a)?,
         Command::Recall(a) => buddy::learning::recall(&default_home, &config, a)?,
         Command::Web(args) => buddy::web::run(args.command, &default_home, &config)?,
         Command::Sync(args) => {
-            let settings = cli::resolve_sync(&args, &config, &default_home)?;
-            run_sync(&settings)?;
+            if args.dry_run {
+                println!("Dry run: no files or installations will change");
+            }
+            let archive = !args.skills
+                && (args.history
+                    || args.path.is_some()
+                    || config.sync.path.is_some()
+                    || args.home.is_some()
+                    || args.agents.is_some()
+                    || args.device.is_some());
+            let history = if archive {
+                let settings = cli::resolve_sync(&args, &config, &default_home)?;
+                run_sync(&settings, args.dry_run)
+            } else {
+                Ok(())
+            };
+            // An alternate history home must never change the operator's installed skills.
+            if !args.history && args.home.is_none() {
+                let skills = buddy::home::sync_skills(&default_home, args.dry_run, !archive)?;
+                if !skills {
+                    println!("Skills skipped: no profile initialized");
+                }
+            }
+            history?;
         }
         Command::Completions(args) => {
             let mut cmd = Cli::command();
@@ -88,7 +110,7 @@ fn main() -> anyhow::Result<()> {
                     if !args.no_sync
                         && let Some(settings) = &sync_settings
                     {
-                        run_sync(settings)?;
+                        run_sync(settings, false)?;
                     }
                     let archive = sync_settings.as_ref().map(|s| s.path.as_path());
                     let outcome = app::collect_into(&common, archive)?;
@@ -112,10 +134,15 @@ fn configured_archive(
     Ok(cli::configured_sync(config, &common.home, common.agents.clone())?.map(|s| s.path))
 }
 
-fn run_sync(settings: &cli::EffectiveSync) -> anyhow::Result<()> {
-    let outcome = buddy::sync::sync(settings)?;
+fn run_sync(settings: &cli::EffectiveSync, dry_run: bool) -> anyhow::Result<()> {
+    let outcome = if dry_run {
+        buddy::sync::preview(settings)?
+    } else {
+        buddy::sync::sync(settings)?
+    };
     println!(
-        "Synced {} files to {} (created={}, updated={}, skipped={}, failed={})",
+        "{} {} files to {} (created={}, updated={}, skipped={}, failed={})",
+        if dry_run { "Preview" } else { "Synced" },
         outcome.scanned,
         settings.path.display(),
         outcome.created,

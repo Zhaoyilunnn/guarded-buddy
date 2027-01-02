@@ -1,4 +1,4 @@
-//! Portable, content-addressed skill snapshots. External installers require explicit opt-in.
+//! Portable, content-addressed snapshots and trusted profile installation.
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -12,8 +12,11 @@ use std::{
 use walkdir::WalkDir;
 #[path = "skill_copies.rs"]
 pub(crate) mod skill_copies;
+#[path = "skill_sync.rs"]
+mod skill_sync;
 #[path = "skills_cli.rs"]
 mod skills_cli;
+pub use skill_sync::sync_skills;
 
 #[derive(clap::Args, Debug)]
 pub struct Init {
@@ -913,15 +916,21 @@ pub fn init(h: &Path, a: Init) -> Result<()> {
         eprintln!("gstack: {err:#}");
         issues += 1;
     }
+    let editable = !a.check && a.target.is_none();
+    if editable {
+        issues += skill_sync::restore(h, &p, &l, &dirs)?;
+    }
     let mut deploy = |src: &Path, dst: PathBuf| {
         if let Err(e) = connect(src, &dst, &p, a.check, a.target.is_some()) {
             eprintln!("{e:#}");
             issues += 1;
         }
     };
-    for (name, e) in &l {
-        for dir in &dirs {
-            deploy(&object(&p, e), target.join(dir).join(name));
+    if !editable {
+        for (name, e) in &l {
+            for dir in &dirs {
+                deploy(&object(&p, e), target.join(dir).join(name));
+            }
         }
     }
     let instructions = p.join("AGENTS.md");

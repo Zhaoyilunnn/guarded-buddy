@@ -25,8 +25,6 @@ pub enum Command {
     Init(crate::home::Init),
     /// Inventory existing skills and optionally snapshot them
     Import(crate::home::Capture),
-    /// Detect and optionally record local changes
-    Capture(crate::home::Capture),
     /// Review or pin a replacement skill from a checkout or Git repository
     Update(crate::home::Update),
     /// Use the configured model to propose instruction and skill patches, or --offline for local rules
@@ -37,7 +35,7 @@ pub enum Command {
     Doctor,
     /// Receive ChatGPT conversations from the browser extension
     Web(WebArgs),
-    /// Incrementally archive local AI conversations and Codex memory documents
+    /// Sync skills and archive local conversations and Codex memories
     Sync(SyncArgs),
     /// Weekly report skill
     #[command(name = "wr", visible_alias = "weekly-report")]
@@ -132,6 +130,15 @@ pub struct RunArgs {
 
 #[derive(Debug, Default, Args)]
 pub struct SyncArgs {
+    /// Preview changes without writing or installing anything
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Only reconcile skills in the trusted local profile
+    #[arg(long, conflicts_with_all=["history","home","agents","path","device"])]
+    pub skills: bool,
+    /// Only archive conversations and memories
+    #[arg(long)]
+    pub history: bool,
     /// Archive root (overrides sync.path)
     #[arg(long)]
     pub path: Option<PathBuf>,

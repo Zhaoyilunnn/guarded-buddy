@@ -1,6 +1,52 @@
 # `buddy sync` behavior
 
-`buddy sync` incrementally copies supported AI conversation histories and Codex memory documents from the current device into a user-selected local directory. To make the archive available across devices, place that directory inside any folder managed by an external synchronization product, such as a cloud-drive client. buddy only performs local filesystem operations and does not depend on or call any synchronization-provider API.
+Run `buddy init --path DIR` once per device, adding `--new` on the first one.
+Use a trusted private folder. Your file provider replicates it between machines.
+Wait for replication before switching devices. Buddy does not contact the
+provider or push Git repositories.
+
+```sh
+buddy sync --dry-run  # preview both operations without writes or installers
+buddy sync            # reconcile skills and archive history
+buddy sync --skills   # skills only
+buddy sync --history  # archive only
+```
+
+## Skills
+
+Sync scans the six native [skill locations](agent-home.md#duplicate-installations).
+New portable custom skills go into the shared profile. Machine-local Skills CLI
+entries and gstack are excluded. New candidates rejected by snapshot checks
+are reported as skipped. Review the preview for private material before sharing.
+The filters cannot detect every secret.
+
+On Unix, edit the installed skill directly. Sync converts old store links to
+an editable working directory with aliases for other clients. It compares the
+local and shared versions with the last successful version for this profile in
+`~/.local/state/buddy`. A change on one side updates the other. Replaced
+working directories are backed up under `~/.local/state/buddy/backups`.
+If both differ, or no common version is known, sync keeps both versions and
+exits nonzero. Compare them, merge into the working copy, then explicitly
+select it with `buddy import --only --from /path/to/skill --write` and sync again.
+Independent installations require manual comparison. Deleting a local skill
+does not remove its pin. Sync restores missing pinned skills. Removing a pin
+never deletes local files.
+
+Skills CLI registrations share sources, not installed contents. Sync can run
+`npx --yes skills add` to restore missing skills from a trusted profile.
+It records local source changes when the shared source still matches the
+previous version. A conflicting existing installation requires manual review
+and reinstall with Skills CLI. Upstream package upgrades remain explicit.
+Sync leaves global instructions and gstack setup alone.
+
+An archive-only setup continues to work without a profile. An initialized
+profile alone can sync skills without an archive. Weekly reports and manual
+runs with `--home` only archive history.
+
+## History
+
+Buddy incrementally copies local conversations and Codex memory documents
+into the archive. It never imports archived sessions into live agent homes.
 
 ## Configuration and usage
 
@@ -19,7 +65,7 @@ buddy sync
 buddy sync --agents codex,claude
 ```
 
-`--path`, `--device`, and `--home` override configuration values. `--agents` limits the sources included in that run.
+`--path`, `--device`, and `--home` override configuration values. `--agents` limits history sources only.
 
 ## Synced content
 

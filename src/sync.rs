@@ -65,13 +65,23 @@ pub fn archive_homes(root: &Path) -> Vec<PathBuf> {
 }
 
 pub fn sync(settings: &EffectiveSync) -> Result<SyncOutcome, SyncError> {
+    archive(settings, false)
+}
+
+pub fn preview(settings: &EffectiveSync) -> Result<SyncOutcome, SyncError> {
+    archive(settings, true)
+}
+
+fn archive(settings: &EffectiveSync, dry_run: bool) -> Result<SyncOutcome, SyncError> {
     validate_target(&settings.home, &settings.path)?;
     let device_root = settings.path.join("devices").join(&settings.device);
     let archive_home = device_root.join("home");
-    std::fs::create_dir_all(&archive_home).map_err(|source| SyncError::Io {
-        path: archive_home.clone(),
-        source,
-    })?;
+    if !dry_run {
+        std::fs::create_dir_all(&archive_home).map_err(|source| SyncError::Io {
+            path: archive_home.clone(),
+            source,
+        })?;
+    }
 
     let manifest_path = device_root.join(MANIFEST);
     let mut manifest = load_manifest(&manifest_path)?;
@@ -96,7 +106,11 @@ pub fn sync(settings: &EffectiveSync) -> Result<SyncOutcome, SyncError> {
                     outcome.skipped += 1;
                     continue;
                 }
-                match atomic_copy(&source, &destination) {
+                match if dry_run {
+                    Ok(())
+                } else {
+                    atomic_copy(&source, &destination)
+                } {
                     Ok(()) => {
                         manifest.insert(key, ManifestEntry { hash, size });
                         if existed {
@@ -111,7 +125,9 @@ pub fn sync(settings: &EffectiveSync) -> Result<SyncOutcome, SyncError> {
             Err(e) => outcome.failures.push(format!("{}: {e}", source.display())),
         }
     }
-    save_manifest(&manifest_path, &manifest)?;
+    if !dry_run {
+        save_manifest(&manifest_path, &manifest)?;
+    }
     Ok(outcome)
 }
 

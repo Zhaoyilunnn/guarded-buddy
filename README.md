@@ -6,17 +6,21 @@
 history  →  buddy wr     →  report.md
 history  →  buddy learn  →  review patch  →  profile or project
 profile  →  buddy init   →  local agents
+profile  ↔  buddy sync   ↔  local skills
+archive  ←  buddy sync   ←  local chats and Codex memories
 ```
 
 ```sh
 cargo install --path .
 buddy init --path "$HOME/Cloud/buddy"  # add --new on the first machine
+buddy sync --dry-run  # review skills, installation sources and history counts
+buddy sync         # repeat on each machine after the shared folder settles
 buddy doctor       # read-only checks
 buddy wr sources   # inspect inputs
 buddy wr run       # collect the last 7 days, then summarize in the background
 ```
 
-First machine? [Capture your skills and create a private profile](docs/agent-home.md).
+First machine? [Sync your skills and create a private profile](docs/agent-home.md).
 
 `buddy learn` and `buddy wr run` share the `[llm]` configuration and default to
 Codex CLI. Learning can send redacted conversation and policy excerpts to
@@ -29,11 +33,11 @@ then `buddy wr report`.
 
 | Command | What it does |
 | --- | --- |
-| [`buddy import` / `capture`](docs/agent-home.md) | Use `buddy capture --npx --write` to record global Skills CLI sources only. Omit `--npx` to include local snapshots. |
+| [`buddy import`](docs/agent-home.md) | Review a specific checkout, registration or instructions file. |
 | [`buddy init` / `update`](docs/agent-home.md) | Restore a profile, run Skills CLI with `init --setup-skills`, or change a snapshot pin. |
 | [`buddy learn` / `recall`](docs/agent-home.md#learning) | Review, edit and roll back instruction and skill patches, or search local knowledge. |
 | [`buddy wr`](docs/wr-run.md) | Collect, summarize, or mail a report via mutt. |
-| [`buddy sync`](docs/buddy-sync.md) | Archive changed chats and Codex memory documents per device. Never propagate deletions. |
+| [`buddy sync`](docs/buddy-sync.md) | Reconcile skills and archive chats and Codex memories. Missing registrations can run npx. Deletions never propagate. |
 | [`buddy web serve`](docs/chatgpt-sync.md) | Receive chats saved manually from the [ChatGPT extension](extension/chatgpt). |
 | [`buddy doctor`](docs/doctor.md) | Check configuration without network requests or file changes. |
 | `buddy completions bash` | Print shell completions for Bash, Zsh (`zsh`), or Fish (`fish`). |

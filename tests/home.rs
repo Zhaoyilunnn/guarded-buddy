@@ -98,7 +98,7 @@ fn restore_private_git_profile_and_verify() {
         .args(["init", "--check"])
         .assert()
         .failure()
-        .stderr(contains("damaged snapshot"));
+        .stderr(contains("conflict or stale entry"));
 }
 #[test]
 fn conflict_preview_and_update_preserve_unowned_skills() {
@@ -112,13 +112,13 @@ fn conflict_preview_and_update_preserve_unowned_skills() {
         .assert()
         .success()
         .stderr(contains("conflict demo"));
-    buddy(h).args(["capture", "--write"]).assert().failure();
+    buddy(h).args(["import", "--write"]).assert().failure();
     assert_eq!(
         fs::read_to_string(h.join(".agents/buddy/buddy-lock.toml")).unwrap(),
         ""
     );
     buddy(h)
-        .args(["capture", "--only", "--write", "--from"])
+        .args(["import", "--only", "--write", "--from"])
         .arg(h.join(".agents/skills"))
         .assert()
         .success();
@@ -204,7 +204,7 @@ fn machine_paths_are_not_pinned_and_skill_filter_is_scoped() {
     let h = t.path();
     new(h);
     write(h, ".agents/skills/other/SKILL.md", "other");
-    buddy(h).args(["capture", "--write"]).assert().success();
+    buddy(h).args(["import", "--write"]).assert().success();
     for path in [
         "/mnt/d/Example Vault/",
         "/Users/example/notes",
@@ -217,7 +217,7 @@ fn machine_paths_are_not_pinned_and_skill_filter_is_scoped() {
             &format!("Search `{path}`"),
         );
         buddy(h)
-            .args(["capture", "--skill", "demo", "--write"])
+            .args(["import", "--skill", "demo", "--write"])
             .assert()
             .failure()
             .stderr(contains("machine-specific path"))
@@ -231,7 +231,7 @@ fn machine_paths_are_not_pinned_and_skill_filter_is_scoped() {
         r#"Search "$OBSIDIAN_VAULT" or "$HOME/notes""#,
     );
     buddy(h)
-        .args(["capture", "--skill", "demo", "--write"])
+        .args(["import", "--skill", "demo", "--write"])
         .assert()
         .success();
 }
@@ -256,7 +256,7 @@ fn shared_profile_round_trip_without_git() {
     let profile = parent.join("home");
     assert!(!profile.join(".git").exists());
     write(&a, ".agents/skills/demo/SKILL.md", "sample");
-    buddy(&a).args(["capture", "--write"]).assert().success();
+    buddy(&a).args(["import", "--write"]).assert().success();
     assert!(
         profile
             .join("lock-history")
@@ -328,7 +328,7 @@ fn github_skills_have_one_owner_and_restore_only_on_request() {
         h.join(".claude/skills/demo")
     })
     .unwrap();
-    buddy(h).args(["capture", "--write"]).assert().success();
+    buddy(h).args(["sync", "--skills"]).assert().success();
     let p = h.join(".agents/buddy");
     let sources = fs::read_to_string(p.join("skills-cli.toml")).unwrap();
     assert!(sources.contains("org/repo#abc123"));
@@ -367,10 +367,16 @@ echo '{lock}' > "$HOME/.agents/.skill-lock.json"
         .stdout(contains("--setup-skills"));
     buddy(d).args(["init", "--check"]).assert().failure();
     assert!(!d.join(".agents/skills/demo").exists());
-    for _ in 0..2 {
+    buddy(d)
+        .args(["sync", "--skills", "--dry-run"])
+        .assert()
+        .success()
+        .stdout(contains("Restore source demo"));
+    assert!(!d.join("calls").exists());
+    for args in [["sync", "--skills"], ["init", "--setup-skills"]] {
         buddy(d)
             .env("PATH", format!("{}/bin:/usr/bin:/bin", d.display()))
-            .args(["init", "--setup-skills"])
+            .args(args)
             .assert()
             .success();
     }
@@ -403,13 +409,13 @@ fn npx_capture_only_records_installed_sources() {
     let p = h.join(".agents/buddy");
     let path = p.join("skills-cli.toml");
     buddy(h)
-        .args(["capture", "--npx"])
+        .args(["import", "--npx"])
         .assert()
         .success()
         .stdout(contains("4 installed"));
     assert!(!path.exists());
     buddy(h)
-        .args(["capture", "--npx", "--write"])
+        .args(["import", "--npx", "--write"])
         .assert()
         .success();
     let manifest = fs::read_to_string(&path).unwrap();
@@ -423,12 +429,12 @@ fn npx_capture_only_records_installed_sources() {
             .is_empty()
     );
     buddy(h)
-        .args(["capture", "--npx", "--write"])
+        .args(["import", "--npx", "--write"])
         .assert()
         .success()
         .stdout(contains("0 new"));
     buddy(h)
-        .args(["capture", "--npx", "--from", "."])
+        .args(["import", "--npx", "--from", "."])
         .assert()
         .failure();
     buddy(h).args(["init", "--check"]).assert().success();
@@ -691,7 +697,7 @@ fn duplicate_skills_check_aliases_copies_and_cli_owned_conflicts() {
     fs::create_dir_all(h.join(".claude/skills")).unwrap();
     std::os::unix::fs::symlink("../../.agents/skills/demo", h.join(".claude/skills/demo")).unwrap();
     buddy(h)
-        .args(["capture", "--npx", "--write"])
+        .args(["import", "--npx", "--write"])
         .assert()
         .success();
     buddy(h)
@@ -733,14 +739,14 @@ fn duplicate_skills_check_aliases_copies_and_cli_owned_conflicts() {
         .failure()
         .stderr(contains("conflicting copies demo"));
     buddy(h)
-        .args(["capture", "--only", "--from"])
+        .args(["import", "--only", "--from"])
         .arg(h.join(".codex/skills/demo"))
         .args(["--skill", "demo"])
         .assert()
         .success()
         .stderr(contains("conflicting copies demo"));
     buddy(h)
-        .args(["capture", "--npx"])
+        .args(["import", "--npx"])
         .assert()
         .success()
         .stderr(contains("conflicting copies demo"));
@@ -794,9 +800,143 @@ fn duplicate_skills_compare_locally_but_keep_snapshot_checks() {
         .stdout(contains("identical copy sample"));
     assert!(!String::from_utf8_lossy(&output.get_output().stdout).contains(example));
     buddy(h)
-        .args(["capture", "--write"])
+        .args(["import", "--write"])
         .assert()
         .failure()
         .stderr(contains("possible secret detected"));
     assert!(!h.join(".agents/buddy/store").exists());
+}
+
+#[test]
+fn sync_is_bidirectional_and_keeps_divergent_edits() {
+    let temp = tempdir().unwrap();
+    let shared = temp.path().join("cloud");
+    let a = temp.path().join("a");
+    let b = temp.path().join("b");
+    fs::create_dir_all(&a).unwrap();
+    fs::create_dir_all(&b).unwrap();
+    buddy(&a)
+        .args(["init", "--new", "--path"])
+        .arg(&shared)
+        .assert()
+        .success();
+    let file = ".agents/skills/test/SKILL.md";
+    write(&a, file, "v1");
+    write(&a, ".codex/memories/demo.md", "private");
+    buddy(&a)
+        .args(["sync", "--dry-run"])
+        .assert()
+        .success()
+        .stdout(contains("Record test"))
+        .stdout(contains("created=1"));
+    assert!(!shared.join("history/devices").exists());
+    assert!(!shared.join("home/store").exists());
+    assert!(!a.join(".local/state/buddy").exists());
+    buddy(&a).args(["sync", "--history"]).assert().success();
+    assert!(!shared.join("home/store").exists());
+    buddy(&a).arg("sync").assert().success();
+    buddy(&b)
+        .args(["init", "--path"])
+        .arg(&shared)
+        .assert()
+        .success();
+    assert_eq!(fs::read_to_string(b.join(file)).unwrap(), "v1");
+    assert!(!b.join(".codex/memories/demo.md").exists());
+    write(&b, ".claude/skills/test/SKILL.md", "v2");
+    buddy(&b).args(["sync", "--skills"]).assert().success();
+    assert_eq!(fs::read_to_string(a.join(file)).unwrap(), "v1");
+    buddy(&a).arg("sync").assert().success();
+    assert_eq!(fs::read_to_string(a.join(file)).unwrap(), "v2");
+    buddy(&a)
+        .arg("sync")
+        .assert()
+        .success()
+        .stdout(contains("Skills: 0 changed"));
+    fs::remove_dir_all(a.join(".agents/skills/test")).unwrap();
+    buddy(&a).arg("sync").assert().success();
+    assert_eq!(fs::read_to_string(a.join(file)).unwrap(), "v2");
+    write(&a, file, "A");
+    write(&b, file, "B");
+    buddy(&a).arg("sync").assert().success();
+    let lock = shared.join("home/buddy-lock.toml");
+    let before = fs::read(&lock).unwrap();
+    buddy(&b)
+        .arg("sync")
+        .assert()
+        .failure()
+        .stderr(contains("conflict"));
+    assert_eq!(fs::read(&lock).unwrap(), before);
+    assert_eq!(fs::read_to_string(b.join(file)).unwrap(), "B");
+    buddy(&a).args(["init", "--check"]).assert().success();
+}
+
+#[test]
+fn sync_protects_unreviewed_and_machine_local_skills() {
+    let t = tempdir().unwrap();
+    let h = t.path();
+    new(h);
+    write(
+        h,
+        ".agents/.skill-lock.json",
+        r#"{"skills":{"local":{"sourceType":"local"},"external":{"sourceType":"github","source":"org/tool"}}}"#,
+    );
+    for name in ["local", "external", "private", "ordinary"] {
+        write(h, &format!(".agents/skills/{name}/SKILL.md"), "test");
+    }
+    write(h, ".agents/skills/private/.env", "private");
+    buddy(h)
+        .args(["sync", "--skills"])
+        .assert()
+        .success()
+        .stderr(contains("Skipped private"));
+    let pins = fs::read_to_string(h.join(".agents/buddy/buddy-lock.toml")).unwrap();
+    assert!(pins.contains("[ordinary]"));
+    for name in ["local", "external", "private"] {
+        assert!(!pins.contains(&format!("[{name}]")));
+    }
+    assert!(
+        fs::read_to_string(h.join(".agents/buddy/skills-cli.toml"))
+            .unwrap()
+            .contains("org/tool")
+    );
+    write(h, ".agents/skills/ordinary/SKILL.md", "edited");
+    fs::create_dir(h.join(".agents/buddy/.buddy-writing")).unwrap();
+    buddy(h)
+        .arg("sync")
+        .assert()
+        .failure()
+        .stderr(contains("profile write in progress"));
+    assert_eq!(
+        fs::read_to_string(h.join(".agents/buddy/buddy-lock.toml")).unwrap(),
+        pins
+    );
+}
+
+#[test]
+fn sync_migrates_store_links_without_editing_old_objects() {
+    let t = tempdir().unwrap();
+    let h = t.path();
+    new(h);
+    write(h, "checkout/demo/SKILL.md", "before");
+    buddy(h)
+        .args(["import", "--only", "--from"])
+        .arg(h.join("checkout/demo"))
+        .arg("--write")
+        .assert()
+        .success();
+    let obj = fs::read_dir(h.join(".agents/buddy/store"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    for root in [".agents/skills", ".claude/skills"] {
+        fs::create_dir_all(h.join(root)).unwrap();
+        std::os::unix::fs::symlink(&obj, h.join(root).join("demo")).unwrap();
+    }
+    buddy(h).arg("sync").assert().success();
+    write(h, ".claude/skills/demo/SKILL.md", "after");
+    assert_eq!(fs::read_to_string(obj.join("SKILL.md")).unwrap(), "before");
+    buddy(h).arg("sync").assert().success();
+    buddy(h).args(["init", "--check"]).assert().success();
 }

@@ -22,8 +22,7 @@ the archive. Buddy records the resolved folders as `sync.path` and
 `profile.path` in this machine's config. Existing settings must match.
 With no sync settings, buddy generates a stable device ID on first setup.
 `buddy sync` populates the archive. Wait for the provider to finish downloading
-files before opening a profile on another device. Run `buddy init` after
-changes to refresh links. Clients need access to the mounted folders.
+files before opening a profile on another device. Run `buddy sync` on each machine after changes. Clients need access to the mounted folders.
 
 To migrate a local profile, close clients, copy the contents of
 `~/.agents/buddy` excluding Git metadata into the shared profile, and verify
@@ -43,19 +42,25 @@ directory after confirming that all writers have stopped.
 
 ```sh
 buddy init --new --path "$HOME/Cloud/buddy"
-buddy import
+buddy sync --dry-run
+buddy sync
+buddy init --check
+```
+
+Use `buddy import` for explicit source selection or portable instructions.
+
+```sh
 buddy import --from ~/dotfiles --from /mnt/c/Users/example
-buddy import --write
-buddy capture --only --from ~/.codex/skills/my-skill --write
-buddy capture --instructions ~/portable-instructions.md --write
+buddy import --from ~/dotfiles --from /mnt/c/Users/example --write
+buddy import --only --from ~/.codex/skills/my-skill --write
+buddy import --instructions ~/portable-instructions.md --write
 buddy init --check
 buddy init
 ```
 
 Choose the roots you need. Repeat the preview with the same options and
 `--write` to persist it. `--new` creates an empty profile without
-network access. `import` and `capture` share the same scanner. Use either
-after third-party installs, local edits or upgrades. Both default to preview.
+network access. Import defaults to preview.
 `--skill NAME` limits the skill scan. Instructions are imported only when
 specified. Review absolute paths, private information and host-specific
 instructions first. Existing different profile instructions are preserved.
@@ -80,8 +85,7 @@ individual skill. `--only` excludes the default home. A directory with
   Sources include local, chezmoi, learned and Skills CLI origin names.
   Remote registrations in `~/.agents/.skill-lock.json` go into
   `skills-cli.toml` instead. Buddy leaves the Skills CLI lockfile to its owner.
-* Keep `store/<hash>` immutable, including through symlinks. Edit a separate
-  checkout and pin the result. Old objects stay available. If a snapshot was
+* Keep `store/<hash>` immutable. Edit the native working copy and run `buddy sync`. Old objects stay available. If a snapshot was
   edited in place, preserve the edits separately before restoring it from Git.
 
 ### Optional Git workflow
@@ -127,10 +131,12 @@ git clone https://github.com/Zhaoyilunnn/guarded-buddy
 cd guarded-buddy
 cargo install --path .
 buddy init --path "$HOME/Cloud/buddy"
+buddy sync --dry-run
+buddy sync
 buddy init --check
 ```
 
-With a configured profile, subsequent runs only need `buddy init`.
+With a configured profile, subsequent runs only need `buddy sync`.
 For optional Git restore on an unconfigured machine, omit `--path`. The first clone uses `--from URL_OR_LOCAL_GIT_REPO`, then `BUDDY_REPO`,
 then the authenticated GitHub user's `buddy-home`. Later runs use the local
 profile. To refresh a checkout, run `git -C ~/.agents/buddy pull --ff-only`
@@ -150,7 +156,7 @@ agents = ["codex", "claude", "cursor", "gemini", "agy"]
 | Claude Code | ~/.claude/skills | ~/.claude/CLAUDE.md |
 
 Shared directories are visible to every client that reads them. The list
-selects paths and provides no access isolation. Unix uses individual links.
+selects paths and provides no access isolation. Unix uses one editable local directory per skill with links from other clients.
 Other platforms and `buddy init --target /mnt/c/Users/example` use copies.
 Buddy preserves conflicting files and reports stale copies. Only links pointing
 directly into the profile store can be retargeted. Removing a pin does not
@@ -172,7 +178,7 @@ Run `buddy doctor` or `buddy init --check` to compare installed skills by
 directory name across `.agents/skills`, `.claude/skills`, `.codex/skills`,
 `.cursor/skills`, `.gemini/skills` and `.gemini/config/skills`. The check
 uses the selected target home, including `init --check --target DIR`.
-Source checkouts such as chezmoi are only considered during import or capture.
+Source checkouts such as chezmoi are only considered during import.
 
 Links to the same directory count as one installation. Independent copies
 with matching paths and file bytes produce a warning. Different contents
@@ -180,7 +186,7 @@ or an unsafe comparison fail the check. The comparison uses the snapshot
 exclusions and size limit, rejects nested links, and prints paths without
 printing file contents. Snapshot imports still apply secret checks.
 
-Capture reports duplicate Skills CLI installations even when a registration
+Import reports duplicate Skills CLI installations even when a registration
 already owns the name. These diagnostics do not change registration ownership
 or remove files. Review both directories, preserve local edits, and move
 obsolete copies outside the scanned roots. Run `buddy init --check` again
@@ -188,13 +194,13 @@ and restart affected clients to refresh their skill lists.
 
 ## Global Skills CLI installations
 
-Use Skills CLI to install and update global skills. Run capture after
+Use Skills CLI to install and update global skills. Run `buddy sync` after
 installing a skill or changing its source. Review the preview before writing.
 
 ```sh
 npx skills add mattpocock/skills -g -a codex claude-code --skill tdd
-buddy capture --npx
-buddy capture --npx --write
+buddy import --npx
+buddy import --npx --write
 ```
 
 The `--npx` flag reads the current user's global `~/.agents/.skill-lock.json`
@@ -203,7 +209,7 @@ directories and missing installations. It checks other installed skill
 directories for same-name copies, but only writes registrations. Use
 `--skill NAME` to select
 one registration. The flag conflicts with `--from`, `--only`, and
-`--instructions`. Plain capture also records remote sources.
+`--instructions`. Plain import also records remote sources.
 
 Buddy stores GitHub repository names, other remote Git URLs, and well-known
 base URLs in `skills-cli.toml`. Older well-known entries derive the base from
@@ -215,7 +221,7 @@ requires the provider to still offer it at the recorded source.
 A pinned commit keeps the old name
 available if upstream renames a skill. To follow a different ref, reinstall
 with Skills CLI and capture the new source. Remove obsolete entries from the
-manifest explicitly. Capture keeps missing entries for recovery.
+manifest explicitly. Import keeps missing entries for recovery.
 
 ```toml
 tdd = "mattpocock/skills"
@@ -224,7 +230,7 @@ decision-mapping = "mattpocock/skills#5d78bd0903420f97c791f834201e550c765699f8"
 ```
 
 On a new machine, review the sources and install Node.js with npx. Plain
-`buddy init` reports missing registrations. Run `buddy init --setup-skills`
+`buddy init` reports missing registrations. Run `buddy sync` or `buddy init --setup-skills`
 to invoke `npx --yes skills add` globally for missing names grouped by
 source and ref. This requires network access and runs third-party code.
 It targets the shared skills directory through Codex and adds Claude Code

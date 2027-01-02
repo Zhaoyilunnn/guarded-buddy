@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use std::{collections::BTreeMap, fs, path::Path, process::Command};
 
 pub(super) type Sources = BTreeMap<String, String>;
-const FILE: &str = "skills-cli.toml";
+pub(super) const FILE: &str = "skills-cli.toml";
 
 fn validate(name: &str, source: &str) -> Result<()> {
     let (repo, reference) = source.split_once('#').unwrap_or((source, "HEAD"));
@@ -45,6 +45,13 @@ pub(super) fn profile(p: &Path) -> Result<Sources> {
 }
 
 fn registered(h: &Path) -> Result<Sources> {
+    registrations(h, &mut Default::default())
+}
+
+pub(super) fn registrations(
+    h: &Path,
+    local: &mut std::collections::BTreeSet<String>,
+) -> Result<Sources> {
     let file = h.join(".agents/.skill-lock.json");
     let mut sources = Sources::new();
     if file.try_exists()? {
@@ -63,6 +70,7 @@ fn registered(h: &Path) -> Result<Sources> {
                         .context("missing well-known base URL")?
                         .trim_end_matches('/'),
                     "local" | "node_modules" => {
+                        local.insert(name.clone());
                         eprintln!("skip machine-local Skills CLI source: {name}");
                         continue;
                     }
